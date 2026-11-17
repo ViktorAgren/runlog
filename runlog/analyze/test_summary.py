@@ -10,6 +10,7 @@ from runlog.analyze.importance import Finding, SignificanceTable
 from runlog.analyze.metrics import Summary, WeeklyVolume
 from runlog.analyze.physiology import IntensityDistribution
 from runlog.analyze.readiness import ReadinessDay
+from runlog.coach.limiters import LimiterCard, LimiterFinding
 
 
 def _overall() -> Summary:
@@ -113,3 +114,48 @@ def test_training_status_narrates_volume_form_intensity_acwr_readiness() -> None
 def test_training_status_degrades_to_the_period_line() -> None:
     text = summary.training_status(_overall(), [], [], None, [], None, None, None)
     assert text == "Between 01 May 2026 and 15 Nov 2026, 162 runs covered 1041 km."
+
+
+def test_limiters_section_renders_primary_and_prescriptions() -> None:
+    card = LimiterCard(
+        day=date(2026, 11, 17),
+        primary="speed",
+        findings=(
+            LimiterFinding(
+                "speed",
+                3.0,
+                ("short efforts +10% vs your CS curve",),
+                "Weekly strides and hill sprints.",
+            ),
+            LimiterFinding(
+                "engine", 0.0, ("VDOT 46.1 rising (+0.5/mo)",), "Add a 2nd quality day."
+            ),
+            LimiterFinding(
+                "durability",
+                0.0,
+                ("fatigue resistance near reference",),
+                "Progress the long run.",
+            ),
+            LimiterFinding(
+                "structure",
+                0.0,
+                ("distribution & consistency on track",),
+                "Hold the 80/20 structure.",
+            ),
+        ),
+        confidence="high",
+        confidence_note=None,
+        short_gap_pct=10.0,
+        long_gap_pct=0.0,
+    )
+    assert summary.limiters_section(card).splitlines() == [
+        "",
+        "Performance limiters",
+        "=" * 40,
+        "Primary: speed (severity 3.0/3, confidence high)",
+        "Speed       3.0  short efforts +10% vs your CS curve",
+        "            -> Weekly strides and hill sprints.",
+        "Engine      0.0  VDOT 46.1 rising (+0.5/mo)",
+        "Durability  0.0  fatigue resistance near reference",
+        "Structure   0.0  distribution & consistency on track",
+    ]
