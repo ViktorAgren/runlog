@@ -153,6 +153,30 @@ def test_energy_series_drops_part_day_basal(conn: sqlite3.Connection) -> None:
     ]
 
 
+def test_energy_series_drops_impossible_absolute_basal(
+    conn: sqlite3.Connection,
+) -> None:
+    # A 5000 kcal basal is impossible but a *high* outlier, so the relative
+    # part-day filter keeps it; the absolute band must drop it off the charts.
+    days = [date(2026, 6, d) for d in (2, 3, 4, 5)]
+    _insert_daily(conn, "active_energy", [(d, 500.0) for d in days])
+    _insert_daily(
+        conn,
+        "basal_energy",
+        [
+            (date(2026, 6, 2), 1700.0),
+            (date(2026, 6, 3), 1680.0),
+            (date(2026, 6, 4), 1720.0),
+            (date(2026, 6, 5), 5000.0),
+        ],
+    )
+    assert [d.day for d in energy.energy_series(conn, _ATHLETE)] == [
+        date(2026, 6, 2),
+        date(2026, 6, 3),
+        date(2026, 6, 4),
+    ]
+
+
 def test_build_energy_none_without_athlete(conn: sqlite3.Connection) -> None:
     _insert_daily(conn, "active_energy", [(date(2026, 6, 2), 500.0)])
     assert energy.build_energy(conn, None, frozenset()) is None
