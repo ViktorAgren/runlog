@@ -1505,7 +1505,10 @@ def _pace_intensity(
     )
     if best_5k is None:
         return None
-    paces = targets.training_paces(targets.vdot_from_effort(5000, best_5k))
+    vdot = race.vdot(5000.0, best_5k)
+    if vdot is None:
+        return None
+    paces = targets.training_paces(vdot)
     return physiology.pace_intensity_distribution(
         conn,
         runs,

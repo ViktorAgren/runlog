@@ -2,7 +2,7 @@
 
 Pure and deterministic — these are the authoritative paces/HR/RPE the plan
 displays, so the model only assigns a zone to a session rather than inventing
-numbers. VDOT is derived from a best effort; HR zones from max + resting HR.
+numbers. HR zones from max + resting HR.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from runlog.analyze import zones
 
-# Daniels' VO2 demand of running (v in m/min) and %VO2max as a function of time.
+# Daniels' VO2 demand of running (v in m/min).
 _VO2_A = 0.000104
 _VO2_B = 0.182258
 _VO2_C = -4.60
@@ -42,29 +42,10 @@ class TrainingZone:
     purpose: str
 
 
-def _vo2_at_velocity(v: float) -> float:
-    return _VO2_C + _VO2_B * v + _VO2_A * v * v
-
-
 def _velocity_at_vo2(target_vo2: float) -> float:
     """Positive root of the VO2 quadratic for a target oxygen cost (m/min)."""
     a, b, c = _VO2_A, _VO2_B, _VO2_C - target_vo2
     return (-b + math.sqrt(b * b - 4 * a * c)) / (2 * a)
-
-
-def _pct_vo2max(time_min: float) -> float:
-    return (
-        0.8
-        + 0.1894393 * math.exp(-0.012778 * time_min)
-        + 0.2989558 * math.exp(-0.1932605 * time_min)
-    )
-
-
-def vdot_from_effort(distance_m: float, seconds: float) -> float:
-    """Daniels VDOT from a maximal effort over ``distance_m`` in ``seconds``."""
-    time_min = seconds / 60
-    velocity = distance_m / time_min
-    return _vo2_at_velocity(velocity) / _pct_vo2max(time_min)
 
 
 def _pace_at_fraction(vdot: float, fraction: float) -> float:
