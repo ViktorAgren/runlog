@@ -1,17 +1,17 @@
 # runlog
 
-`runlog` pulls your runs from Strava and Apple Health into a local SQLite
-database, runs analytics over them, and generates training plans with Claude.
-Everything runs offline; the data stays on your machine.
+`runlog` imports your runs from Strava and Apple Health into a local SQLite
+database, computes training analytics over them, and generates training plans
+with Claude. It runs offline; your data stays on your machine.
 
-It stores per-activity summaries, per-second streams (heart rate, GPS,
-elevation, velocity), laps, running dynamics (power, stride length, vertical
-oscillation, ground contact), and the health metrics Strava doesn't have
-(resting HR, HRV, VO2max, SpO2, sleep, HR-recovery). From those it computes
-weekly volume, pace and HR trends, fitness/fatigue/form (CTL/ATL/TSB), ACWR,
-intensity distribution, elevation-adjusted pace, critical speed, a daily
-readiness score, and flags days and runs that deviate from your rolling
-baseline.
+**Stored:** per-activity summaries, per-second streams (HR, GPS, elevation,
+velocity), laps, running dynamics (power, stride length, vertical oscillation,
+ground contact), and the health metrics Strava lacks (resting HR, HRV, VO2max,
+SpO2, sleep, HR-recovery).
+
+**Computed:** weekly volume, pace/HR trends, fitness–fatigue–form (CTL/ATL/TSB),
+ACWR, intensity distribution, grade-adjusted pace, critical speed, daily
+readiness, and anomaly flags against your rolling baseline.
 
 ---
 
@@ -22,25 +22,23 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-Requires Python ≥ 3.11. Run everything as `python3 -m runlog <command>` (or just
-`runlog <command>` once the package is installed).
+Python ≥ 3.11. Run commands as `runlog <command>` (or `python3 -m runlog <command>`).
 
 ## Configuration
 
-- **Data directory** — all local state lives under `./data` (override with the
-  `RUNLOG_DATA_DIR` environment variable): `data/raw/` holds every payload
-  verbatim, `data/runlog.db` is the SQLite query layer, `data/reports/` and
-  `data/plans/` hold generated output. `data/` and `.env` are git-ignored.
-- **Secrets** — copy `.env.example` to `.env`. Used only by two features:
-  - `STRAVA_CLIENT_ID` / `STRAVA_CLIENT_SECRET` / `STRAVA_REFRESH_TOKEN` — for
-    the Strava API (`strava auth` / `strava sync`). Not needed for bulk import.
-  - `ANTHROPIC_API_KEY` — for `plan` (unless you use `--dry-run`).
+- **Data directory** — local state lives under `./data` (override with
+  `RUNLOG_DATA_DIR`): `data/raw/` keeps every payload verbatim, `data/runlog.db`
+  is the query layer, `data/reports/` and `data/plans/` hold output. `data/` and
+  `.env` are git-ignored.
+- **Secrets** — copy `.env.example` to `.env`:
+  - `STRAVA_CLIENT_ID` / `STRAVA_CLIENT_SECRET` / `STRAVA_REFRESH_TOKEN` — Strava
+    API (`strava auth` / `sync`); not needed for bulk import.
+  - `ANTHROPIC_API_KEY` — `plan` and `plan-review` (unless `--dry-run`).
 - **Athlete profile** (optional) — copy `athlete.toml.example` to
-  `data/athlete.toml`. Every command reads it: `hr_max` / `hr_rest` anchor the
-  HR zones (so you no longer pass `--hr-max` each time; the flag still overrides
-  for a single run), and `sex` / `height_cm` / `birth_date` feed the energy
-  section (all three needed, or it is omitted). The same keys also work as
-  `RUNLOG_*` environment variables if you prefer `.env`.
+  `data/athlete.toml`. `hr_max` / `hr_rest` anchor the HR zones (overridable per
+  run with `--hr-max`); `sex` / `height_cm` / `birth_date` feed the energy
+  section (all three required, or it is omitted). The same keys also work as
+  `RUNLOG_*` environment variables.
 
 ## Quick start
 
@@ -57,158 +55,146 @@ python3 -m runlog plan-review --plan data/plans/plan-5k-2026-09-01.md \
         --start 2026-07-01 --dry-run                         # 7. follow up mid-block
 ```
 
-Already set up? `runlog sync` refreshes everything in order (Strava → Apple →
-link) and prints status; add `--report` to regenerate the charts and HTML too.
+Already set up? `runlog sync` refreshes all sources in order (Strava → Apple →
+link); add `--report` to regenerate the report.
 
 ---
 
 ## CLI reference
 
-All commands are subcommands of `runlog`. Flags are optional unless marked
-**required**.
+Subcommands of `runlog`. Flags are optional unless marked **required**.
 
 ### `db init`
 
-Create the SQLite schema (idempotent — safe to re-run). No parameters.
+Create the SQLite schema (idempotent).
 
 ### `strava auth`
 
-Run the one-time OAuth flow to obtain a Strava refresh token, which you paste
-into `.env`. No parameters. **Requires a Strava subscription** (API access is
-included in it; see note below). Needs `STRAVA_CLIENT_ID`/`SECRET` in `.env`.
+One-time OAuth to obtain a Strava refresh token for `.env`. Requires a Strava
+subscription (API access included) and `STRAVA_CLIENT_ID` / `SECRET`.
 
 ### `strava sync`
 
-Incrementally pull new activities from the Strava API (summaries, laps, and
-per-point streams). Only fetches activities newer than what you already hold.
+Incrementally pull new activities (summaries, laps, streams) from the Strava API.
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--after DATE` | newest stored run | ISO date (`YYYY-MM-DD`); only import activities after it |
-| `--no-streams` | off | Skip per-point streams (faster, summaries + laps only) |
+| `--after DATE` | newest stored run | Only import activities after this ISO date |
+| `--no-streams` | off | Summaries + laps only (skip per-point streams) |
 
 ### `strava import-bulk PATH`
 
-Import a Strava "Download your data" archive — **no API, no subscription**.
-Request it from *Settings → My Account → Download or Delete Your Account →
-Download Request*.
+Import a Strava "Download your data" archive — no API, no subscription. Request
+it from *Settings → My Account → Download or Delete Your Account*.
 
 | Argument | Description |
 | --- | --- |
-| `PATH` (**required**) | Path to the Strava export `.zip` |
+| `PATH` (**required**) | Strava export `.zip` |
 
 ### `apple import PATH`
 
-Import an Apple Health export (workouts with GPX route streams + interval laps,
-plus resting HR / HRV / VO2max). On iPhone: **Health app → profile picture →
-Export All Health Data**, then AirDrop the `export.zip` to your computer.
+Import an Apple Health export (workouts + GPX streams + interval laps, resting
+HR / HRV / VO2max). On iPhone: *Health → profile → Export All Health Data*, then
+AirDrop `export.zip`.
 
 | Argument | Description |
 | --- | --- |
-| `PATH` (**required**) | Path to the Apple Health `export.zip` |
+| `PATH` (**required**) | Apple Health `export.zip` |
 
 ### `link`
 
-Match the same run across Strava and Apple by start-time proximity (records a
-link with a confidence score — it does **not** merge or delete anything).
+Match the same run across Strava and Apple by start-time proximity, recording a
+confidence-scored link. It never merges or deletes.
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--window SECONDS` | `180` | Max start-time gap to treat two activities as the same run |
+| `--window SECONDS` | `180` | Max start-time gap to treat two activities as one run |
 
 ### `status`
 
-Print row counts per table (and per-source activity counts). No parameters.
+Print per-table and per-source row counts.
 
 ### `sync`
 
-Refresh all sources in the correct order and print status. Runs Strava API sync
-(skipped if no credentials), then Apple import, then linking. **Apple is imported
-after Strava on purpose** — that's how per-second HR and running dynamics get
-backfilled onto new Strava-logged runs (those metrics only exist Apple-side).
+Refresh all sources in order: Strava API (skipped without credentials) → Apple
+import → link. Apple runs after Strava so per-second HR and running dynamics
+(Apple-only) backfill onto Strava-logged runs.
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--apple PATH` | the archived export | Apple export `.zip` to import (else re-imports the archived one under `data/raw/`) |
-| `--report` | off | Also render the report + HTML dashboard afterwards |
+| `--apple PATH` | the archived export | Apple `.zip` to import (else re-imports the archived one) |
+| `--report` | off | Also render the report afterwards |
 
 ### `report`
 
-Compute analytics, render PNG charts, and write a single-file `report.html` plus
-a terminal summary. Training analysis is running-only (runs de-duplicated
-across sources); separate sections cover the all-sport training mix, passive
-recovery markers, lifestyle patterns, and load-vs-recovery response.
+Compute analytics, render charts, and write `report.html` plus a terminal
+summary. Training analysis is running-only (de-duplicated across sources);
+separate sections cover the all-sport mix, passive recovery markers, lifestyle,
+and load-vs-recovery response.
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--out DIR` | `data/reports` | Output dir for the `training/`, `recovery/`, `analytics/` PNGs and `report.html` |
-| `--weeks N` | `6` | How many recent weeks to list in the terminal summary |
-| `--since DATE` | all history | ISO date; only analyze runs on/after it |
-| `--min-distance KM` | `1.0` | Drop runs shorter than this (removes accidental/aborted starts) |
-| `--hr-max BPM` | `athlete.toml`, else highest recorded | Your true max HR, for accurate HR zones |
+| `--out DIR` | `data/reports` | Output directory for the PNGs and `report.html` |
+| `--weeks N` | `6` | Recent weeks to list in the terminal summary |
+| `--since DATE` | all history | Only analyze runs on/after this ISO date |
+| `--min-distance KM` | `1.0` | Drop shorter runs (aborted starts) |
+| `--hr-max BPM` | `athlete.toml`, else highest recorded | Max HR, for the HR zones |
 
 ### `today` / `last`
 
-Daily-use cards over the same data — no API needed. `runlog today` prints a
-morning card: readiness score and its contributors, yesterday's training load
-(TRIMP + percentile, TSB, ACWR), the session your active plan schedules for
-today, an updating race forecast, and a deterministic **go / easy / rest**
-recommendation. `runlog last` analyzes your most recent run — km splits, HR-zone
-split, GAP, negative split — and grades its average pace and HR against the
-planned session's bands (`IN BAND` / `FAST OF BAND` / …), flagging any new
-records. Both take `--plan PATH` (default: the newest file in `data/plans/`) and
-`--hr-max BPM`.
+Daily cards over the same data (no API). `today` prints a morning card:
+readiness and its drivers, yesterday's load (TRIMP percentile, TSB, ACWR),
+today's planned session, a race forecast, and a go / easy / rest call. `last`
+analyzes your most recent run — splits, HR-zone split, GAP, negative split — and
+grades pace and HR against the planned bands, flagging records. Both take
+`--plan PATH` (default: newest in `data/plans/`) and `--hr-max BPM`.
 
 ### `plan`
 
-Generate a personalized training plan for a goal, grounded in your data. Writes
-markdown to `data/plans/` and prints it. Needs `ANTHROPIC_API_KEY` unless
-`--dry-run` is used.
+Generate a data-grounded training plan for a goal. Writes markdown to
+`data/plans/`. Needs `ANTHROPIC_API_KEY` unless `--dry-run`.
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--goal G` (**required**) | — | Race distance, e.g. `3k`, `5k`, `10k`, `half` |
 | `--date D` | — | Race date, `YYYY-MM-DD`. Omit for an ongoing block with no race |
-| `--weeks N` | `8` | Block length when no `--date` — a rolling block to review and extend, ending in a time-trial checkpoint |
-| `--days DAYS` (**required**) | — | Available training days, comma-separated, e.g. `mon,wed,sat` |
-| `--target-time T` | — | Optional goal finish time, e.g. `12:00` |
+| `--weeks N` | `8` | Block length when no `--date`, ending in a time-trial checkpoint |
+| `--days DAYS` (**required**) | — | Training days, comma-separated, e.g. `mon,wed,sat` |
+| `--target-time T` | — | Goal finish time, e.g. `12:00` |
 | `--max-distance KM` | — | Cap on any single run |
 | `--max-time MIN` | — | Cap on any single run's duration |
-| `--hr-max BPM` | `athlete.toml`, else highest recorded | Your true max HR (anchors the Karvonen HR zones) |
+| `--hr-max BPM` | `athlete.toml`, else highest recorded | Max HR (anchors the Karvonen zones) |
 | `--out PATH` | `data/plans/plan-<goal>-<date>.md` | Output markdown path |
-| `--model NAME` | `claude-opus-4-8` | Claude model (e.g. `claude-sonnet-4-6`) |
-| `--dry-run` | off | Print the grounded prompt instead of calling the API (no key/credits) |
+| `--model NAME` | `claude-opus-4-8` | Claude model |
+| `--dry-run` | off | Print the grounded prompt instead of calling the API |
 
 ### `plan-review`
 
-Follow up on a plan you're partway through: compares the plan against every run
-you actually did since it started and returns an adherence assessment, per-week
-adjustments, tips, and watch-outs (**tips only — it never rewrites the plan**).
-Same dry-run/API model as `plan`. Writes markdown to `data/plans/`.
+Compare a plan you're partway through against every run since it started:
+adherence, per-week adjustments, tips, and watch-outs. Tips only — it never
+rewrites the plan.
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--plan PATH` (**required**) | — | The plan markdown file to review against |
-| `--start DATE` (**required**) | — | The date the plan block began, `YYYY-MM-DD` |
-| `--hr-max BPM` | `athlete.toml`, else highest recorded | Your true max HR (anchors the HR zones) |
+| `--plan PATH` (**required**) | — | The plan markdown to review against |
+| `--start DATE` (**required**) | — | The date the block began, `YYYY-MM-DD` |
+| `--hr-max BPM` | `athlete.toml`, else highest recorded | Max HR (anchors the HR zones) |
 | `--out PATH` | `data/plans/review-<plan>-<today>.md` | Output markdown path |
-| `--model NAME` | `claude-opus-4-8` | Claude model to use |
-| `--dry-run` | off | Print the review prompt instead of calling the API (no key/credits) |
+| `--model NAME` | `claude-opus-4-8` | Claude model |
+| `--dry-run` | off | Print the review prompt instead of calling the API |
 
 ### `serve`
 
-Runs a small read-only JSON API over the same analysis layer — a foundation for
-an interactive web UI (date-range filtering, sorting) the static report can't
-do. Needs the optional `web` extra:
+Read-only JSON API over the analysis layer, for an interactive UI the static
+report can't provide. Needs the `web` extra:
 
 ```bash
 pip install -e '.[web]'
 python3 -m runlog serve            # http://127.0.0.1:8000  (--host / --port)
 ```
 
-Endpoints: `GET /api/activities`, `/api/activities/{id}`, `/api/weekly-volume`,
-`/api/pmc`, `/api/readiness`. Interactive docs at `/docs`. Reads `data/runlog.db`
-and the athlete profile; it never writes.
+Endpoints: `/api/activities`, `/api/activities/{id}`, `/api/weekly-volume`,
+`/api/pmc`, `/api/readiness`; interactive docs at `/docs`. Reads only.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -221,105 +207,80 @@ and the athlete profile; it never writes.
 
 ### Importing
 
-- **Strava API** (`strava sync`) has the most detail but needs a Strava
-  subscription: as of 30 June 2026 Standard-tier API access is included in the
-  subscription. No subscription? `strava import-bulk` uses the account data
-  download and captures the same activities with no API access.
-- **Apple Health** (`apple import`) adds what Strava lacks — resting HR, HRV,
-  VO2max, cadence (from step count), and interval segments — and covers
-  Apple-Watch-only runs (e.g. track intervals you don't push to Strava).
-- **Ingest is idempotent** (keyed on `source` + `source_id`): re-running any
-  import or sync overwrites rather than duplicates. Raw payloads are archived
-  under `data/raw/` first, so the DB can always be rebuilt.
+- **Strava API** (`strava sync`) — most detail, needs a Strava subscription
+  (Standard-tier API access is included as of 30 June 2026). Without one,
+  `strava import-bulk` captures the same activities from the account data
+  download.
+- **Apple Health** (`apple import`) — adds what Strava lacks (resting HR, HRV,
+  VO2max, step cadence, interval segments) and covers Apple-Watch-only runs.
+- **Idempotent ingest** keyed on `source` + `source_id`: re-running overwrites
+  rather than duplicates. Raw payloads are archived under `data/raw/`, so the DB
+  can always be rebuilt.
 
 ### Analyzing (`report`)
 
-Prints a text summary (total distance, streaks, consistency, records, Riegel
-race predictions, training mix, training status, intensity split, latest
-markers, anomalies, load-response, lifestyle), writes `report.html` (KPI cards
-+ every figure embedded as base64, so it's one file), and saves ~40 charts
-under four folders:
+Writes a terminal summary and a single-file `report.html` (KPI cards + figures
+embedded as base64), plus ~40 charts in four folders:
 
-- **`training/`** — weekly/monthly volume, runs-per-week, cumulative distance,
-  distance histogram, training heatmap, pace over time, grade-adjusted pace,
-  fastest by distance, race predictions, HR over time, HR zones, HR histogram,
-  training load, cadence, elevation, running-form dynamics (power, stride
-  length, vertical oscillation, ground contact, running economy), and weekly
-  hours stacked by sport (running, strength, walking, cycling).
+- **`training/`** — volume (weekly / monthly / cumulative), distance histogram,
+  heatmap, pace and grade-adjusted pace, fastest-by-distance, race predictions,
+  HR trends / zones / histogram, training load, cadence, elevation, running-form
+  dynamics (power, stride, oscillation, ground contact, economy), and weekly
+  hours by sport.
 - **`recovery/`** — off-workout markers: VO2max, resting HR, HRV, sleep,
   HR-recovery, body mass, walking HR, respiratory rate.
-- **`lifestyle/`** — passive daily patterns: steps, exercise minutes, active
-  energy, and a weekday rhythm profile (steps + sleep by weekday).
-- **`analytics/`** — derived models:
-  - **Performance Management Chart** — Fitness (CTL) / Fatigue (ATL) / Form (TSB)
-    from Banister TRIMP.
-  - **ACWR** — acute:chronic workload ratio (sweet spot 0.8–1.3).
-  - **Efficiency factor** trend with a fitted regression slope.
-  - **Aerobic decoupling** from the HR + velocity streams.
-  - **Best-effort progression** — fastest continuous 1k/5k/10k over time.
-  - **Critical speed** — the CS/D' model fit to your best efforts.
-  - **Intensity distribution** — % time easy / moderate / hard.
-  - **Anomaly timeline** and **daily readiness** vs. your rolling baseline.
-  - **Load-response** — mean next-day HRV / resting HR / sleep / HR-recovery
-    deviation after rest, moderate, and hard days (all-sport TRIMP).
+- **`lifestyle/`** — passive patterns: steps, exercise minutes, active energy,
+  physical effort, and a weekday rhythm profile.
+- **`analytics/`** — derived models: Performance Management Chart (CTL / ATL /
+  TSB from Banister TRIMP), ACWR (0.8–1.3 band), efficiency-factor trend,
+  aerobic decoupling, best-effort progression (1k / 5k / 10k), critical speed
+  (CS / D′), intensity distribution, anomaly timeline, and daily readiness.
 
-The per-second streams (GPS, elevation, velocity, reconstructed HR) drive the
-stream metrics: elevation-adjusted pace (Minetti cost model), per-run HR-zone
-splits, stream-integrated TRIMP, and OLS cardiac drift (a summary line).
+Per-second streams drive the stream metrics: grade-adjusted pace (Minetti cost
+model), per-run HR-zone splits, stream-integrated TRIMP, and cardiac drift.
 
-Energy expenditure splits each day into resting and active kcal. Apple does not
-record a resting figure by default, so BMR is estimated with Mifflin-St Jeor
-from your body-mass series and the configured demographics (a measured
-`basal_energy` reading is preferred when an export provides one). Apple's active
-energy already excludes resting energy, so the total is additive:
-`TDEE = BMR + active`. Per-run energy cost (kcal/km) is reported for a single
-data source at a time, because Strava and Apple estimate calories with different
-models — mixing them shows a device change rather than a change in the athlete.
+**Energy** splits each day into resting and active kcal. BMR is estimated with
+Mifflin-St Jeor from your body-mass series and demographics (a measured
+`basal_energy` reading is preferred when present); Apple's active energy already
+excludes resting, so `TDEE = BMR + active`. Per-run energy cost (kcal/km) is
+reported for one calorie source at a time, since Strava and Apple estimate
+calories with different models.
 
-Anomaly detection flags days where resting HR, HRV, SpO2, sleep, or HR-recovery
-deviate from their trailing ~42-day baseline (a red-flag day when ≥2 fire
-together), plus runs whose efficiency drops below baseline.
+**Anomalies** flag days where resting HR, HRV, SpO2, sleep, or HR-recovery
+deviate from their trailing ~42-day baseline (red-flag when ≥2 fire together),
+plus runs whose efficiency drops below baseline.
 
-Data hygiene: cross-source runs are de-duplicated (the Strava row of each linked
-pair is kept, Apple-only running dynamics coalesced onto it); runs below
-`--min-distance` are dropped; implausible paces and out-of-range health readings
-are filtered; corrupted streams are flagged at ingest and excluded; intraday
-health metrics show as daily means; cumulative daily metrics (steps, energy,
-flights) are taken from the single largest-recording device rather than summed
-across the iPhone and Watch, which would double-count; and off-workout data
-stays in `recovery/`, out of training totals.
+**Data hygiene** — cross-source runs are de-duplicated (the Strava row kept,
+Apple-only dynamics coalesced onto it); sub-`--min-distance` runs dropped;
+implausible paces and out-of-range readings filtered; corrupted streams flagged
+at ingest; intraday metrics shown as daily means; cumulative daily metrics
+(steps, energy, flights) taken from the single largest-recording device rather
+than summed across iPhone and Watch; off-workout data kept out of training
+totals.
 
 ### Planning (`plan`)
 
-Builds an athlete profile from your data (recent 90-day volume/pace, all-time
-best 1k/5k/10k, current Fitness/Fatigue/Form and ACWR, VO2max/resting HR) and
-computes your training zones in code — VDOT paces (Daniels) from your best 5k
-and Karvonen HR bands from `--hr-max` + resting HR. Claude (Opus 4.8) then
-assigns each session a zone and copies the pace/HR/RPE from it (rather than
-guessing), tags venue (Track optional vs Road/GPS), and for interval/tempo/track
-sessions produces an Apple Watch custom workout (warm-up → work/recovery reps →
-cool-down with pace/HR alerts). It respects your available days and max run
-distance/time and tapers into race day. It also cross-checks the VDOT zones
-against a **critical-speed model** fit from your best efforts, so when you're
-running faster than VDOT implies it leans the hard bands toward measured
-evidence rather than the table.
+Builds an athlete profile from your data (90-day volume/pace, all-time best
+1k/5k/10k, current CTL/ATL/TSB and ACWR, VO2max/resting HR) and computes
+training zones in code — VDOT paces (Daniels) from your best 5k, Karvonen HR
+bands from `--hr-max` + resting HR. Claude then assigns each session a zone and
+copies its pace/HR/RPE, tags venue, and emits Apple Watch custom workouts for
+interval/tempo sessions. It respects your available days and caps, tapers into
+race day, and cross-checks VDOT against a critical-speed model so it leans on
+measured evidence when you run faster than the table implies.
 
-No API credits? Add `--dry-run` to print the prompt instead of calling the API.
-Paste it into Claude Code or claude.ai (covered by a Pro/Max subscription) — the
-Console API is billed separately from chat subscriptions.
+`--dry-run` prints the grounded prompt instead of calling the API — paste it
+into Claude Code or claude.ai (covered by a Pro/Max subscription; the Console
+API is billed separately).
 
 ### Following up (`plan-review`)
 
-Point `plan-review` at the plan markdown plus its start date. It builds a
-progress report from your DB — per-plan-week volume vs. plan, a per-workout log
-(date, kind, distance, pace, HR, zone split, GAP, cadence, cardiac drift)
-reconstructed from the streams, **per-rep detail for structured sessions**
-(each rep's avg/max HR plus the set's HR drift and pace evenness), an advanced-
-fitness block (critical speed, best efforts, decoupling), fitness trajectory
-(CTL then vs. now), ACWR, and readiness flags — and asks Claude to compare each
-performed session to the planned one and advise. The
-plan markdown is passed verbatim (never re-parsed), so it works with any plan
-you've generated. Same `--dry-run` path as `plan`.
+Builds a progress report from your DB — per-week volume vs. plan, a per-workout
+log (date, kind, distance, pace, HR, zone split, GAP, cadence, drift)
+reconstructed from the streams, per-rep detail for structured sessions, an
+advanced-fitness block, fitness trajectory, ACWR, and readiness flags — then
+asks Claude to compare each performed session to the planned one and advise. The
+plan markdown is passed verbatim, so it works with any generated plan.
 
 ---
 
@@ -330,7 +291,7 @@ you've generated. Same `--dry-run` path as `plan`.
 | `activities` | one row per run/workout per source (summary + Strava extras + Apple running dynamics) |
 | `laps` | splits / interval repeats / workout phases (warm-up, work, cool-down) |
 | `stream_points` | tidy per-point time series (HR, GPS, altitude, velocity) |
-| `health_metrics` | non-workout Apple metrics (resting HR, HRV, VO2max, SpO2, sleep, ...) |
+| `health_metrics` | non-workout Apple metrics (resting HR, HRV, VO2max, SpO2, sleep, …) |
 | `activity_links` | matched Strava↔Apple activity pairs with a confidence score |
 | `raw_files` | manifest of archived raw payloads |
 
