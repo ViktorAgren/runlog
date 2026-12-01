@@ -8,7 +8,14 @@ from datetime import UTC, datetime
 import pytest
 
 from runlog.db import queries, store
-from runlog.domain import Activity, ActivityId, ActivityRecord, SourceId, StreamPoint
+from runlog.domain import (
+    Activity,
+    ActivityId,
+    ActivityRecord,
+    Lap,
+    SourceId,
+    StreamPoint,
+)
 
 
 @pytest.mark.parametrize(
@@ -62,6 +69,7 @@ def _add_activity(
     source: str,
     source_id: str,
     stream: tuple[StreamPoint, ...] = (),
+    laps: tuple[Lap, ...] = (),
 ) -> ActivityId:
     store.store_record(
         conn,
@@ -75,6 +83,7 @@ def _add_activity(
                 moving_s=100,
             ),
             stream=stream,
+            laps=laps,
         ),
     )
     row = conn.execute(
@@ -103,6 +112,48 @@ def test_stream_bearing_id_falls_back_to_a_linked_twin() -> None:
     _link(conn, strava, apple)
     assert queries.linked_twin_ids(conn, strava) == [int(apple)]
     assert queries.stream_bearing_id(conn, strava) == apple
+
+
+def _runna_link(conn: sqlite3.Connection, runna: ActivityId, twin: ActivityId) -> None:
+    conn.execute(
+        "INSERT INTO runna_links "
+        "(runna_activity_id, twin_activity_id, match_confidence) VALUES (?, ?, 1.0)",
+        (int(runna), int(twin)),
+    )
+
+
+def test_stream_bearing_id_reaches_a_twin_two_hops_away() -> None:
+    conn = _memory_db()
+    stream = tuple(
+        StreamPoint(offset_s=i, distance_m=float(i) * 3.0, hr=150.0, velocity_mps=3.0)
+        for i in range(5)
+    )
+    # Cluster is a star through Apple: the Runna canonical links only to Apple,
+    # which has no stream; the Strava twin carrying it is two hops away.
+    runna = _add_activity(conn, "runna", "r:1")  # canonical, no stream
+    apple = _add_activity(conn, "apple_health", "a:9")  # middle, no stream
+    strava = _add_activity(conn, "strava", "s:9", stream)  # holds the trace
+    _link(conn, strava, apple)
+    _runna_link(conn, runna, apple)
+    assert queries.stream_bearing_id(conn, runna) == strava
+
+
+def test_stream_bearing_id_prefers_the_twin_holding_both_stream_and_laps() -> None:
+    conn = _memory_db()
+    stream = tuple(
+        StreamPoint(offset_s=i, distance_m=float(i) * 3.0, hr=150.0, velocity_mps=3.0)
+        for i in range(5)
+    )
+    laps = (Lap(lap_index=0, elapsed_s=3, distance_m=9.0, avg_hr=150.0),)
+    # A long run whose Apple twin recorded the trace but no laps, and whose Strava
+    # FIT twin carries both the trace and the workout's laps. The lap-bearing twin
+    # must win so the interval overlay and the trace come from one recording.
+    runna = _add_activity(conn, "runna", "r:2")  # canonical, nothing recorded
+    apple = _add_activity(conn, "apple_health", "a:3", stream)  # trace, no laps
+    strava = _add_activity(conn, "strava", "s:4", stream, laps)  # trace and laps
+    _link(conn, strava, apple)
+    _runna_link(conn, runna, apple)
+    assert queries.stream_bearing_id(conn, runna) == strava
 
 
 def test_stream_bearing_id_prefers_own_stream_else_itself() -> None:
