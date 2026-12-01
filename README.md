@@ -38,8 +38,8 @@ for its full flag list.
   (`ANTHROPIC_API_KEY`, unless you use `--dry-run`).
 - **Athlete profile** (optional) — copy `athlete.toml.example` to
   `data/athlete.toml`. Every command reads it: `hr_max` / `hr_rest` anchor the
-  HR zones (so `--hr-max` need not be passed each time; the flag still overrides
-  for a single run), and `sex` / `height_cm` / `birth_date` feed the energy
+  HR zones (`--hr-max` overrides per run), and `sex` / `height_cm` / `birth_date`
+  feed the energy
   model (all three required, or it is omitted). Each key also works as a
   `RUNLOG_*` environment variable.
 
@@ -56,8 +56,8 @@ python3 -m runlog plan --goal 5k --date 2026-09-01 \
         --days mon,wed,sat --dry-run                         # 6. training plan
 ```
 
-Already set up? `runlog sync` refreshes everything in order (Strava → Apple →
-link) and prints status; add `--report` to regenerate the charts and HTML too.
+Once set up, `runlog sync` refreshes all sources in order (Strava → Apple →
+link) and prints status; add `--report` to regenerate the report.
 
 ---
 
@@ -177,9 +177,10 @@ drift. Energy expenditure splits each day into resting and active kcal — BMR
 from Mifflin–St Jeor over the body-mass series and configured demographics
 (a measured basal reading preferred when present), added to Apple's
 resting-excluded active energy as `TDEE = BMR + active`; per-run kcal/km is
-reported one source at a time, since Strava and Apple model calories
-differently. Anomaly detection flags days where resting HR, HRV, SpO2, sleep, or
-HR-recovery leave their trailing ~42-day baseline (a red-flag day when ≥2 fire),
+reported one source at a time (Strava and Apple model calories differently) and
+weight-normalized, dropping physiologically impossible costs such as a provider's
+pre-HR estimate. Anomaly detection flags days where resting HR, HRV, SpO2, sleep,
+or HR-recovery leave their trailing ~42-day baseline (a red-flag day when ≥2 fire),
 plus runs whose efficiency drops below baseline.
 
 Data hygiene: cross-source runs are de-duplicated (the Strava row of each linked
