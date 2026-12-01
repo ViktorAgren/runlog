@@ -223,6 +223,17 @@ def test_energy_cost_series_filters_to_one_source() -> None:
     ]
 
 
+def test_energy_cost_series_drops_physiologically_impossible_cost() -> None:
+    # A provider's pre-HR estimate reads ~1.36 kcal/kg/km (flat, inflated); the
+    # weight-normalized guard drops it and keeps the plausible ~0.93 run.
+    body = [(date(2026, 6, 1), 70.0)]
+    runs = [
+        _run(date(2026, 6, 1), 10000.0, 950.0),  # 95 kcal/km = 1.36 kcal/kg/km
+        _run(date(2026, 6, 2), 10000.0, 650.0),  # 65 kcal/km = 0.93 kcal/kg/km
+    ]
+    assert energy.energy_cost_series(runs, body) == [(date(2026, 6, 2), 65.0)]
+
+
 def test_dominant_calorie_source_picks_most_common() -> None:
     runs = [
         _run(date(2026, 6, 1), 10000.0, 700.0, source="strava"),

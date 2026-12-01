@@ -57,6 +57,11 @@ class EnergySummary:
 # value outside it signals bad weight or a sensor unit error, not metabolism.
 _PLAUSIBLE_BMR = (800.0, 3500.0)
 
+# A run's gross energy cost (kcal per kg per km) sits near 1.0. A value outside
+# this band is a provider estimating calories without heart rate -- a flat,
+# inflated cost that is a device artefact, not the athlete's running economy.
+_PLAUSIBLE_COST_PER_KG = (0.6, 1.2)
+
 
 def mifflin_bmr(sex: Sex, weight_kg: float, height_cm: float, age_years: int) -> float:
     """Resting metabolic rate (kcal/day) via Mifflin-St Jeor."""
@@ -151,18 +156,29 @@ def dominant_calorie_source(runs: Sequence[Run]) -> str | None:
 
 
 def energy_cost_series(
-    runs: Sequence[Run], source: str | None = None
+    runs: Sequence[Run],
+    body_mass_daily: Sequence[tuple[date, float]] = (),
+    source: str | None = None,
 ) -> list[tuple[date, float]]:
-    """Per-run energy cost (kcal per km), optionally limited to one source."""
+    """Per-run energy cost (kcal per km), optionally limited to one source.
+
+    When a body mass is known for the run's day, drop costs outside a plausible
+    running-economy band so a provider's pre-HR, inflated calorie estimate does
+    not read as the athlete improving. Runs with no known weight are kept as-is.
+    """
+    low, high = _PLAUSIBLE_COST_PER_KG
     series: list[tuple[date, float]] = []
     for run in runs:
         if run.calories is None or not run.distance_m:
             continue
         if source is not None and run.source != source:
             continue
-        series.append(
-            (run.start.date(), round(run.calories / (run.distance_m / 1000), 1))
-        )
+        day = run.start.date()
+        cost = run.calories / (run.distance_m / 1000)
+        weight = weight_on(body_mass_daily, day) if body_mass_daily else None
+        if weight is not None and not low <= cost / weight <= high:
+            continue
+        series.append((day, round(cost, 1)))
     return series
 
 
