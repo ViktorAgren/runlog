@@ -81,6 +81,10 @@ _RECOVERY_MARKERS = {
 # Markers tracked for the summary + anomaly detection but too flat to chart.
 _UNCHARTED_MARKERS = frozenset({"spo2", "walking_asymmetry"})
 
+# Apple's physical-effort baseline is ~1.0 MET; a daily mean at that floor means
+# the watch was not worn for activity (a gap), not that effort was resting.
+_MET_RESTING_FLOOR = 1.0
+
 # Enriched per-run form/effort fields plotted as daily-marker trend charts,
 # each gated on having data so sources lacking the field emit no empty figure.
 _FormAccessor = Callable[[metrics.Run], "float | None"]
@@ -625,6 +629,10 @@ def _run(
         daily_series[metric] = metrics.daily_means(
             metrics.metric_series(conn, metric, since=since)
         )
+        if metric == "physical_effort":
+            daily_series[metric] = [
+                (d, v) for d, v in daily_series[metric] if v > _MET_RESTING_FLOOR
+            ]
         if daily_series[metric]:
             produced.append(
                 charts.marker_chart(
@@ -681,7 +689,8 @@ def _run(
         trend_series.append(("Active energy trend", "energy", "kcal/30d", active_daily))
     # Calories are provider-specific, so pin the cost series to one source.
     cost_source = energy.dominant_calorie_source(runs)
-    cost_daily = energy.energy_cost_series(runs, source=cost_source)
+    body_mass = metrics.daily_means(metrics.metric_series(conn, "body_mass"))
+    cost_daily = energy.energy_cost_series(runs, body_mass, source=cost_source)
     cost_trend = stats.trend_test(cost_daily) if cost_daily else None
     if cost_daily:
         produced.append(
