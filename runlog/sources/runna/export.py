@@ -3,7 +3,7 @@
 Only native recordings (phone/watch) are returned; ``recordType == "STRAVA"``
 rows are echoes of Strava activities we already ingest directly, and carry no
 FIT file, so they are skipped. The per-second stream for each returned activity
-lives in ``fit-files/<runna_id>.fit`` (see :mod:`runlog.sources.runna.fit`).
+lives in ``fit-files/<runna_id>.fit`` (see :mod:`runlog.sources.fit`).
 """
 
 from __future__ import annotations

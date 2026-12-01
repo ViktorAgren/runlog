@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from runlog.domain import Lap, StreamPoint
-from runlog.sources.runna.fit import parse_fit
+from runlog.sources.fit import parse_fit
 
 _SAMPLE = Path(__file__).parent / "testdata" / "sample.fit"
 
