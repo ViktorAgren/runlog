@@ -2,9 +2,9 @@
 
 The archive contains ``activities.csv`` (one summary row per activity) and an
 ``activities/`` folder of per-activity track files (``*.gpx``/``*.gpx.gz`` and,
-for some activities, ``*.fit.gz`` which we do not parse). This module is pure:
-it turns CSV text and gzipped track bytes into structured values, leaving all
-zip/IO to the ingest layer so it can be unit-tested without a real archive.
+for app-uploaded runs such as Runna, ``*.fit``/``*.fit.gz``). This module is
+pure: it turns CSV text and gzipped track bytes into structured values, leaving
+all zip/IO to the ingest layer so it can be unit-tested without a real archive.
 """
 
 from __future__ import annotations
@@ -177,6 +177,15 @@ def _track_name(filename: str | None) -> str | None:
 def is_gpx(track_name: str) -> bool:
     """True if the track file is GPX (possibly gzipped) rather than FIT/TCX."""
     return track_name.endswith((".gpx", ".gpx.gz"))
+
+
+def is_fit(track_name: str) -> bool:
+    """True if the track file is FIT (possibly gzipped).
+
+    FIT is the only track for app-uploaded runs (e.g. Runna) and, on indoor
+    runs with no GPS, the only source of the per-second stream and lap structure.
+    """
+    return track_name.endswith((".fit", ".fit.gz"))
 
 
 def decompress_track(track_name: str, data: bytes) -> bytes:

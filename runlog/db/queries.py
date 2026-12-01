@@ -40,18 +40,62 @@ def linked_twin_ids(conn: sqlite3.Connection, activity_id: ActivityId) -> list[i
     return twins
 
 
-def stream_bearing_id(conn: sqlite3.Connection, activity_id: ActivityId) -> ActivityId:
-    """The id, or a linked twin's, that actually carries a stream.
-
-    A canonical Strava row often lacks the per-second trace its dropped Apple or
-    Runna twin recorded; fall back to a twin that has one. Returns a single id per
-    physical run (the canonical row is already deduped), so no stream is counted
-    twice.
-    """
-    for candidate in (int(activity_id), *linked_twin_ids(conn, activity_id)):
-        if conn.execute(
+def _has_stream(conn: sqlite3.Connection, candidate: int) -> bool:
+    return (
+        conn.execute(
             "SELECT 1 FROM stream_points WHERE activity_id = ? LIMIT 1", (candidate,)
-        ).fetchone():
+        ).fetchone()
+        is not None
+    )
+
+
+def _has_laps(conn: sqlite3.Connection, candidate: int) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM laps WHERE activity_id = ? LIMIT 1", (candidate,)
+        ).fetchone()
+        is not None
+    )
+
+
+def _cluster_order(conn: sqlite3.Connection, activity_id: ActivityId) -> list[int]:
+    """Cluster members nearest-first (BFS over links from ``activity_id``).
+
+    Twins link as a star through the Apple row (Strava-Apple and Runna-Apple are
+    separate edges), so a Runna canonical reaches its Strava twin only two hops
+    away; the walk covers the whole connected cluster, not just direct neighbours.
+    """
+    seen: set[int] = set()
+    order: list[int] = []
+    frontier = [int(activity_id)]
+    while frontier:
+        nxt: list[int] = []
+        for node in frontier:
+            if node in seen:
+                continue
+            seen.add(node)
+            order.append(node)
+            nxt.extend(linked_twin_ids(conn, ActivityId(node)))
+        frontier = nxt
+    return order
+
+
+def stream_bearing_id(conn: sqlite3.Connection, activity_id: ActivityId) -> ActivityId:
+    """The id, or a linked twin's, that carries the stream and its laps.
+
+    A canonical row often lacks the per-second trace a dropped twin recorded; fall
+    back to a twin that has one. When one twin holds the stream and another the lap
+    structure (e.g. an Apple long run with the trace but no laps, and its Strava
+    FIT twin with both), prefer the twin carrying both so the detail view's trace
+    and interval overlay come from one recording. Returns a single id per physical
+    run (the canonical row is already deduped), so no stream is counted twice.
+    """
+    order = _cluster_order(conn, activity_id)
+    for candidate in order:
+        if _has_stream(conn, candidate) and _has_laps(conn, candidate):
+            return ActivityId(candidate)
+    for candidate in order:
+        if _has_stream(conn, candidate):
             return ActivityId(candidate)
     return activity_id
 

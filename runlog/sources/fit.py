@@ -1,10 +1,11 @@
-"""Parse a Runna ``.fit`` file into a per-second stream and workout laps.
+"""Parse a ``.fit`` file into a per-second stream and workout laps.
 
-Runna records the full per-second series (heart rate, cadence, the manually set
-treadmill speed, distance, power) plus lap boundaries that mark the real workout
-structure (warm-up, reps, recoveries). The lap messages' own HR fields are
-written as zero, so each lap's heart rate is recomputed from the records that
-fall inside it.
+Shared by the Runna export (``fit-files/*.fit``) and the Strava bulk archive
+(``activities/*.fit.gz``), which both carry the full per-second series (heart
+rate, cadence, the manually set treadmill speed, distance, power) plus lap
+boundaries that mark the real workout structure (warm-up, reps, recoveries).
+Some writers leave each lap message's own HR field at zero, so a lap's heart
+rate is recomputed from the records that fall inside it.
 """
 
 from __future__ import annotations

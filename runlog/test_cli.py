@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -75,6 +76,37 @@ def test_cli_sync_imports_apple_and_links(
     assert (code, "no credentials configured" in out) == (0, True)
     # Apple import ran after Strava (2 strava + 1 apple), then link executed.
     assert (counts["activities:strava"], counts["activities:apple_health"]) == (2, 1)
+
+
+def test_cli_sync_report_passes_athlete_hr_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True)
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(data_dir))
+    monkeypatch.setattr("runlog.cli.load_strava_credentials", _no_strava_creds)
+    (data_dir / "athlete.toml").write_text(
+        'hr_max = 193\nhr_rest = 43\nsex = "male"\n'
+        "height_cm = 178\nbirth_date = 1999-06-07\n"
+    )
+    captured: dict[str, object] = {}
+
+    def fake_run(db_path: Path, out_dir: Path, **kwargs: object) -> SimpleNamespace:
+        captured.update(kwargs)
+        return SimpleNamespace(report_html=out_dir / "index.html")
+
+    monkeypatch.setattr("runlog.analyze.report.run", fake_run)
+
+    assert main(["db", "init"]) == 0
+    code = main(["sync", "--report"])
+
+    assert code == 0
+    assert (
+        captured["hr_max"],
+        captured["hr_rest"],
+        captured["sex"],
+        captured["athlete"] is not None,
+    ) == (193.0, 43.0, "male", True)
 
 
 def test_cli_requires_a_command(capsys: pytest.CaptureFixture[str]) -> None:

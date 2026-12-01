@@ -109,6 +109,57 @@ def _add_structured_run(conn: sqlite3.Connection, when: datetime) -> None:
     )
 
 
+def _add_run_with_laps(
+    conn: sqlite3.Connection, when: datetime, laps: tuple[Lap, ...]
+) -> None:
+    stream = tuple(
+        StreamPoint(offset_s=i, distance_m=float(i) * 3.0, hr=150.0)
+        for i in range(0, 400)
+    )
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId(f"s:laps:{when.isoformat()}"),
+                sport_type="Run",
+                start_time_utc=when,
+                distance_m=1000.0,
+                moving_s=300,
+                avg_pace_s_per_km=300.0,
+                avg_hr=150.0,
+            ),
+            laps=laps,
+            stream=stream,
+        ),
+    )
+
+
+def test_workout_detail_surfaces_a_two_lap_split(conn: sqlite3.Connection) -> None:
+    # A long run split into an easy block and a marathon-pace finish: two laps are
+    # a real structure to show, not a full interval set.
+    laps = (
+        Lap(lap_index=0, elapsed_s=200, distance_m=600.0, avg_pace_s_per_km=333.0),
+        Lap(lap_index=1, elapsed_s=100, distance_m=400.0, avg_pace_s_per_km=250.0),
+    )
+    _add_run_with_laps(conn, datetime(2026, 7, 7, 7, tzinfo=UTC), laps)
+    run = metrics.canonical_run_activities(conn, min_distance_km=0.0)[0]
+
+    detail = workout_detail(conn, run, hr_max=190.0)
+
+    assert [lap.index for lap in detail.laps] == [0, 1]
+
+
+def test_workout_detail_drops_a_lone_whole_run_lap(conn: sqlite3.Connection) -> None:
+    laps = (
+        Lap(lap_index=0, elapsed_s=300, distance_m=1000.0, avg_pace_s_per_km=300.0),
+    )
+    _add_run_with_laps(conn, datetime(2026, 7, 8, 7, tzinfo=UTC), laps)
+    run = metrics.canonical_run_activities(conn, min_distance_km=0.0)[0]
+
+    assert workout_detail(conn, run, hr_max=190.0).laps == ()
+
+
 def test_workout_detail_surfaces_per_rep_max_hr_and_rep_set_stats(
     conn: sqlite3.Connection,
 ) -> None:

@@ -174,7 +174,11 @@ def _classify(zones: tuple[float, float, float] | None) -> str:
 def _laps(
     conn: sqlite3.Connection, run: Run, stream: list[streams.StreamSample]
 ) -> tuple[LapSplit, ...]:
-    """Stored lap splits for a run (only when it has a structured set).
+    """Stored lap splits for a run with at least two laps.
+
+    A single lap is just the whole run and carries no split; two or more are a
+    real structure worth showing (an easy block into a marathon-pace finish, or a
+    warm-up and effort), even when it is not a full interval set.
 
     Per-lap max HR is recovered by slicing the HR stream at the laps' cumulative
     end times, since the ``laps`` table stores only the average.
@@ -186,7 +190,7 @@ def _laps(
         """,
         (int(run.activity_id),),
     ).fetchall()
-    if len(rows) < 3:
+    if len(rows) < 2:
         return ()
     ends = list(itertools.accumulate(int(row["elapsed_s"] or 0) for row in rows))
     max_hrs = streams.lap_hr_stats(stream, ends) if stream else [None] * len(rows)

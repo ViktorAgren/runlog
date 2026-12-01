@@ -11,6 +11,7 @@ from runlog.domain import SourceId
 from runlog.sources.strava.bulk import (
     BulkRow,
     decompress_track,
+    is_fit,
     is_gpx,
     parse_activities_csv,
 )
@@ -94,6 +95,19 @@ def test_parse_activities_csv_reads_extra_fields() -> None:
 )
 def test_is_gpx(name: str, expected: bool) -> None:
     assert is_gpx(name) is expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("123.fit", True),
+        ("123.fit.gz", True),
+        ("123.gpx.gz", False),
+        ("123.tcx.gz", False),
+    ],
+)
+def test_is_fit(name: str, expected: bool) -> None:
+    assert is_fit(name) is expected
 
 
 def test_decompress_track_gunzips_only_gz() -> None:

@@ -10,7 +10,19 @@ from runlog.config import resolve_paths
 from runlog.db import store
 from runlog.ingest.strava_ingest import import_bulk_archive
 from runlog.sources.strava.test_bulk import _CSV
+from runlog.sources.test_fit import _SAMPLE
 from runlog.sources.test_gpx import _GPX
+
+# An indoor run whose only track is FIT (no GPS): the per-second stream and the
+# workout's laps exist nowhere but the FIT.
+_FIT_CSV = (
+    '"Activity ID","Activity Date","Activity Name","Activity Type",'
+    '"Elapsed Time","Moving Time","Distance","Max Heart Rate",'
+    '"Average Heart Rate","Elevation Gain","Calories","Total Steps",'
+    '"Filename","Distance"\n'
+    '"125","Nov 26, 2026, 3:14:00 PM","Intervals","Run","3231","3231","10.1",'
+    '"178","154","0","659","1740","activities/125.fit.gz","10100"\n'
+)
 
 
 def _build_archive(zip_path: Path) -> None:
@@ -58,3 +70,20 @@ def test_import_bulk_archive_prefers_gpx_distance(tmp_path: Path) -> None:
     }
     assert distances["124"] == 5000.0
     assert distances["123"] < 200.0
+
+
+def test_import_bulk_archive_parses_fit_track(tmp_path: Path) -> None:
+    zip_path = tmp_path / "export.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr("activities.csv", _FIT_CSV)
+        archive.writestr("activities/125.fit.gz", gzip.compress(_SAMPLE.read_bytes()))
+    paths = resolve_paths(tmp_path / "data")
+    conn = store.connect(paths.db_path)
+    store.init_db(conn)
+
+    stored = import_bulk_archive(conn, paths, zip_path)
+
+    counts = store.table_counts(conn)
+    # The FIT track supplies the per-second stream and the workout laps that the
+    # CSV summary alone cannot carry.
+    assert (stored, counts["stream_points"], counts["laps"]) == (1, 283, 2)

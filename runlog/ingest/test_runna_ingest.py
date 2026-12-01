@@ -13,9 +13,7 @@ from runlog.db import store
 from runlog.domain import Activity, ActivityRecord, SourceId
 from runlog.ingest.runna_ingest import import_export
 
-_SAMPLE_FIT = (
-    Path(__file__).parent.parent / "sources" / "runna" / "testdata" / "sample.fit"
-)
+_SAMPLE_FIT = Path(__file__).parent.parent / "sources" / "testdata" / "sample.fit"
 
 _ACTIVITIES = [
     {

@@ -1,8 +1,10 @@
 """Ingest Strava data from either the bulk export ZIP or the OAuth API.
 
 Bulk: the whole export ZIP is archived verbatim, then each ``activities.csv``
-row is normalized into an ``ActivityRecord`` (GPX supplies the stream and
-authoritative distance/duration/heart-rate; the CSV fills the gaps).
+row is normalized into an ``ActivityRecord``. A GPX track supplies the stream
+and authoritative distance/duration/heart-rate; a FIT track (app-uploaded runs
+such as Runna) supplies the per-second stream and workout laps; the CSV fills
+the gaps and is the sole summary for runs with no track.
 
 API: a refresh token yields an access token, activities are paged newest-first,
 and each detail (plus optional streams) is archived and normalized. Both paths
@@ -22,6 +24,7 @@ from runlog.db import store
 from runlog.domain import Activity, ActivityRecord, SourceId, StreamPoint
 from runlog.ingest import archive
 from runlog.sources import gpx
+from runlog.sources.fit import parse_fit
 from runlog.sources.strava import bulk, fetch
 from runlog.sources.strava.auth import refresh_access_token
 from runlog.sources.strava.client import StravaClient
@@ -31,6 +34,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from runlog.config import Paths, StravaCredentials
+    from runlog.sources.fit import FitActivity
     from runlog.sources.gpx import GpxTrack
 
 
@@ -97,6 +101,22 @@ def _load_track(archive_zip: zipfile.ZipFile, row: bulk.BulkRow) -> GpxTrack | N
     return gpx.parse_gpx(data)
 
 
+def _load_fit(archive_zip: zipfile.ZipFile, row: bulk.BulkRow) -> FitActivity | None:
+    """Parse the FIT track for a row, or ``None`` if absent/not FIT.
+
+    Strava stores app-uploaded runs (e.g. Runna) as FIT; for an indoor run with
+    no GPS track this is the only copy of the per-second stream and the lap
+    boundaries that mark the workout's hard sets and recoveries.
+    """
+    if row.track_name is None or not bulk.is_fit(row.track_name):
+        return None
+    member = f"activities/{row.track_name}"
+    if member not in archive_zip.namelist():
+        return None
+    data = bulk.decompress_track(row.track_name, archive_zip.read(member))
+    return parse_fit(data)
+
+
 def import_bulk_archive(conn: sqlite3.Connection, paths: Paths, zip_path: Path) -> int:
     """Archive and ingest a Strava bulk export ZIP. Returns activities stored."""
     raw_bytes = zip_path.read_bytes()
@@ -117,9 +137,11 @@ def import_bulk_archive(conn: sqlite3.Connection, paths: Paths, zip_path: Path) 
         )
         for row in rows:
             track = _load_track(archive_zip, row)
+            fit_track = _load_fit(archive_zip, row) if track is None else None
             record = ActivityRecord(
                 activity=_merge_activity(row, track, str(raw_path)),
-                stream=track.points if track else (),
+                laps=fit_track.laps if fit_track else (),
+                stream=track.points if track else fit_track.stream if fit_track else (),
             )
             store.store_record(conn, record)
             stored += 1

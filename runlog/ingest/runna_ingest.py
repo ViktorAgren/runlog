@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING
 from runlog.db import store
 from runlog.domain import Activity, ActivityId, ActivityRecord, SourceId
 from runlog.ingest import archive, link
-from runlog.sources.runna import export, fit
+from runlog.sources import fit
+from runlog.sources.runna import export
 
 if TYPE_CHECKING:
     import sqlite3
