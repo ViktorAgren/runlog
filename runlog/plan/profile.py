@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from runlog.analyze import analytics, cs, metrics
+from runlog.analyze import analytics, cs, metrics, race
 from runlog.db import queries
 from runlog.plan import targets
 
@@ -148,8 +148,10 @@ def build_profile(
     predictions = {p.label: p.seconds for p in metrics.predict_races(runs)}
 
     # VDOT from the best 5k (or the Riegel-predicted 5k), then the zone table.
+    # race.vdot drops an implausible value to None, so a glitched 5k yields no
+    # zone table rather than absurd paces.
     best_5k = best.get("5k") or predictions.get("5k")
-    vdot = targets.vdot_from_effort(5000, best_5k) if best_5k else None
+    vdot = race.vdot(5000.0, best_5k) if best_5k else None
     zones = (
         targets.build_training_zones(vdot, hr_max_value, hr_rest_value)
         if vdot is not None

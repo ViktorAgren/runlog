@@ -106,6 +106,10 @@ def energy_series(
             )
         else:
             continue
+        low, high = _PLAUSIBLE_BMR
+        if not low <= bmr <= high:
+            # Keep impossible BMR/TDEE off the charts, not just out of the KPI.
+            continue
         days.append(
             EnergyDay(
                 day=day,

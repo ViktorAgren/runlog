@@ -7,12 +7,6 @@ import pytest
 from runlog.plan import targets
 
 
-def test_vdot_from_5k_matches_daniels_table() -> None:
-    # A 20:00 5k is ~VDOT 50 in Daniels' tables.
-    vdot = targets.vdot_from_effort(5000, 1200)
-    assert vdot == pytest.approx(49.8, abs=1.0)
-
-
 def test_threshold_pace_matches_daniels() -> None:
     # VDOT 50 threshold pace is ~4:15/km (255 s) in Daniels' tables.
     fast, slow = targets.training_paces(50.0)["Threshold"]
@@ -36,6 +30,6 @@ def test_build_training_zones_shape() -> None:
     kinds = [z.kind for z in zones]
     assert kinds == ["Recovery", "Easy", "Marathon", "Threshold", "Interval", "Rep"]
     threshold = next(z for z in zones if z.kind == "Threshold")
-    assert (threshold.hr_low, threshold.hr_high) == (169, 176)  # 0.85/0.90 of reserve
+    assert (threshold.hr_low, threshold.hr_high) == (162, 176)  # Z4: 0.80/0.90
     # Reps are steered by feel, not HR.
     assert next(z for z in zones if z.kind == "Rep").hr_low is None

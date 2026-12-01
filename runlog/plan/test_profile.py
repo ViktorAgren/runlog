@@ -88,6 +88,38 @@ def test_build_profile_derives_vdot_and_zones(conn: sqlite3.Connection) -> None:
     assert profile.hr_max == 190.0
 
 
+def test_build_profile_drops_zones_when_vdot_implausible(
+    conn: sqlite3.Connection,
+) -> None:
+    # A plausibly-paced but very slow run (~1.2 m/s) extrapolates to a 5k whose
+    # VDOT falls below race._PLAUSIBLE_VDOT, so race.vdot returns None and the
+    # plan shows no zone table rather than absurd paces.
+    slow_stream = tuple(
+        StreamPoint(offset_s=i, distance_m=float(i) * 1.2, hr=150.0)
+        for i in range(1000)
+    )
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("s:slow"),
+                sport_type="Run",
+                start_time_utc=datetime(2026, 6, 1, 7, tzinfo=UTC),
+                distance_m=1200.0,
+                moving_s=1000,
+                avg_pace_s_per_km=833.0,
+                avg_hr=150.0,
+            ),
+            stream=slow_stream,
+        ),
+    )
+    profile = build_profile(conn, hr_max=190.0)
+
+    assert profile.vdot is None
+    assert profile.zones == []
+
+
 def test_build_profile_honors_hr_rest_override(conn: sqlite3.Connection) -> None:
     _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC))
     # No resting-HR data is stored, so without an override hr_rest would fall
