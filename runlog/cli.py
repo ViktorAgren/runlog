@@ -194,7 +194,16 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     if args.report:
         from runlog.analyze import report
 
-        result = report.run(paths.db_path, paths.data_dir / "reports")
+        cfg = load_athlete_config(paths)
+        result = report.run(
+            paths.db_path,
+            paths.data_dir / "reports",
+            hr_max=cfg.hr_max,
+            hr_rest=cfg.hr_rest,
+            sex=cfg.sex,
+            athlete=cfg.demographics(),
+            schedule=_resolve_schedule(None),
+        )
         print(f"\nReport written; HTML at {result.report_html}")
     return 0
 
