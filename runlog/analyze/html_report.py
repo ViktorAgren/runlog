@@ -88,6 +88,8 @@ def render_activity_pages(
     template = _env().get_template("activity.html.j2")
     activities_dir = out_dir / "activities"
     activities_dir.mkdir(parents=True, exist_ok=True)
+    for stale in activities_dir.glob("*.html"):
+        stale.unlink()  # keep the folder matching the current run set, no orphans
     written: list[Path] = []
     for detail in details:
         charts = [

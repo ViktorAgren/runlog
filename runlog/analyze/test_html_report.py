@@ -65,6 +65,39 @@ def _write_figure(out_dir: Path, rel: str) -> None:
     style.save(fig, path.parent, path.name)
 
 
+def _detail() -> ActivityDetail:
+    return ActivityDetail(
+        activity_id=7,
+        title="Treadmill · Easy · 2026-06-01",
+        subtitle="Monday · runna",
+        session="Easy",
+        elevation_m=None,
+        header=[("Distance", "5.00 km")],
+        analysis=[("Pacing", "even (+0.2%)")],
+        charts=[
+            Chart(
+                title="Heart rate",
+                unit="bpm",
+                color="#dc2626",
+                y_format="int",
+                points=[(0.0, 140.0), (1.0, 150.0)],
+                min_span=20.0,
+            )
+        ],
+        zones=[ZoneBand("Z2", "Endurance", "134-148", 900, 100)],
+        thresholds=[("LT1 (aerobic)", "148 bpm")],
+        intervals=None,
+        laps=[LapRow(1, "1.00", "5:00", "5:00/km", 145, 160, 170)],
+        load=52,
+        ef=1.33,
+        gap_s=None,
+        decoupling_pct=1.2,
+        easy_pct=80.0,
+        moderate_pct=15.0,
+        hard_pct=5.0,
+    )
+
+
 def test_render_embeds_figures_and_kpis(tmp_path: Path) -> None:
     _write_figure(tmp_path, "analytics/pmc.svg")
     model = ReportModel(
@@ -201,41 +234,22 @@ def test_render_index_links_the_three_surfaces(tmp_path: Path) -> None:
     assert checks == (True, True, True, True, True, True)
 
 
+def test_render_activity_pages_clears_stale_orphans(tmp_path: Path) -> None:
+    activities = tmp_path / "activities"
+    activities.mkdir()
+    (activities / "999.html").write_text("stale", encoding="utf-8")
+
+    html_report.render_activity_pages([_detail()], tmp_path)
+
+    # The folder matches the current run set: the orphan is gone, the run is written.
+    assert not (activities / "999.html").exists()
+    assert (activities / "7.html").exists()
+
+
 def test_render_activity_pages_writes_a_page_with_chart_and_laps(
     tmp_path: Path,
 ) -> None:
-    detail = ActivityDetail(
-        activity_id=7,
-        title="Treadmill · Easy · 2026-06-01",
-        subtitle="Monday · runna",
-        session="Easy",
-        elevation_m=None,
-        header=[("Distance", "5.00 km")],
-        analysis=[("Pacing", "even (+0.2%)")],
-        charts=[
-            Chart(
-                title="Heart rate",
-                unit="bpm",
-                color="#dc2626",
-                y_format="int",
-                points=[(0.0, 140.0), (1.0, 150.0)],
-                min_span=20.0,
-            )
-        ],
-        zones=[ZoneBand("Z2", "Endurance", "134-148", 900, 100)],
-        thresholds=[("LT1 (aerobic)", "148 bpm")],
-        intervals=None,
-        laps=[LapRow(1, "1.00", "5:00", "5:00/km", 145, 160, 170)],
-        load=52,
-        ef=1.33,
-        gap_s=None,
-        decoupling_pct=1.2,
-        easy_pct=80.0,
-        moderate_pct=15.0,
-        hard_pct=5.0,
-    )
-
-    pages = html_report.render_activity_pages([detail], tmp_path)
+    pages = html_report.render_activity_pages([_detail()], tmp_path)
 
     assert [p.name for p in pages] == ["7.html"]
     html = pages[0].read_text(encoding="utf-8")
