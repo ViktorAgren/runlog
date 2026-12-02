@@ -85,6 +85,28 @@ _UNCHARTED_MARKERS = frozenset({"spo2", "walking_asymmetry"})
 # the watch was not worn for activity (a gap), not that effort was resting.
 _MET_RESTING_FLOOR = 1.0
 
+# A wear-dependent daily total (steps, active energy) far below the typical level
+# means the watch was not worn, not that the day was that quiet; drop days under
+# this fraction of the series median so the near-zero gap floor leaves the chart.
+_WEAR_GAP_FRACTION = 0.1
+
+
+def _drop_gap_days(daily: Sequence[tuple[date, float]]) -> list[tuple[date, float]]:
+    """Drop watch-off gap days from a wear-dependent daily total.
+
+    Only for metrics a worn watch always makes substantial (steps, active energy),
+    where a near-zero day is non-wear -- never for metrics legitimately zero on a
+    rest day (exercise minutes, flights). Falls back to the full series when too
+    few days survive.
+    """
+    values = [v for _, v in daily]
+    if len(values) < 3:
+        return list(daily)
+    floor = _WEAR_GAP_FRACTION * statistics.median(values)
+    kept = [(d, v) for d, v in daily if v >= floor]
+    return kept if len(kept) >= 3 else list(daily)
+
+
 # Enriched per-run form/effort fields plotted as daily-marker trend charts,
 # each gated on having data so sources lacking the field emit no empty figure.
 _FormAccessor = Callable[[metrics.Run], "float | None"]
@@ -633,6 +655,8 @@ def _run(
             daily_series[metric] = [
                 (d, v) for d, v in daily_series[metric] if v > _MET_RESTING_FLOOR
             ]
+        elif metric == "steps":
+            daily_series[metric] = _drop_gap_days(daily_series[metric])
         if daily_series[metric]:
             produced.append(
                 charts.marker_chart(
@@ -673,8 +697,8 @@ def _run(
             )
         )
         trend_series.append(("TDEE trend", "energy", "kcal/30d", tdee_daily))
-    active_daily = metrics.daily_means(
-        metrics.metric_series(conn, "active_energy", since=since)
+    active_daily = _drop_gap_days(
+        metrics.daily_means(metrics.metric_series(conn, "active_energy", since=since))
     )
     if active_daily:
         produced.append(

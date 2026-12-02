@@ -336,3 +336,20 @@ def test_efficiency_tone_is_neutral_unless_significant() -> None:
         report._efficiency_tone(0.006, None),
     ]
     assert cases == ["neutral", "good", "warn", "neutral"]
+
+
+def test_drop_gap_days_removes_watch_off_floors() -> None:
+    # Steps far below the median are watch-off gaps, not quiet days: the near-zero
+    # floor days drop while the legitimate days stay.
+    daily = [
+        (date(2026, 5, 1), 12000.0),
+        (date(2026, 5, 2), 11000.0),
+        (date(2026, 5, 3), 50.0),
+        (date(2026, 5, 4), 13000.0),
+        (date(2026, 5, 5), 100.0),
+    ]
+    assert report._drop_gap_days(daily) == [
+        (date(2026, 5, 1), 12000.0),
+        (date(2026, 5, 2), 11000.0),
+        (date(2026, 5, 4), 13000.0),
+    ]
