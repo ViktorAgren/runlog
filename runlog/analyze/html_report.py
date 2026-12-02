@@ -8,6 +8,7 @@ modern-dashboard CSS lives in the template.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,7 +19,7 @@ from runlog.analyze import svg
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from runlog.analyze.activities_view import ActivityDetail
+    from runlog.analyze.activities_view import ActivityDetail, ActivityRow
     from runlog.analyze.report_model import ReportModel
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -48,9 +49,8 @@ def _inline_svg(path: Path) -> str:
     return text[start:] if start != -1 else text
 
 
-def render(model: ReportModel, out_dir: Path) -> Path:
-    """Write ``out_dir/report.html`` with every figure embedded, return its path."""
-    template = _env().get_template("report.html.j2")
+def _inline_sections(model: ReportModel, out_dir: Path) -> list[dict[str, Any]]:
+    """Each section with its existing figures inlined as SVG; empty ones dropped."""
     sections: list[dict[str, Any]] = []
     for section in model.sections:
         figures = [
@@ -66,7 +66,16 @@ def render(model: ReportModel, out_dir: Path) -> Path:
                     "figures": figures,
                 }
             )
-    html = template.render(model=model, sections=sections)
+    return sections
+
+
+def render(model: ReportModel, out_dir: Path) -> Path:
+    """Write ``out_dir/report.html`` with every figure embedded, return its path."""
+    html = (
+        _env()
+        .get_template("report.html.j2")
+        .render(model=model, sections=_inline_sections(model, out_dir))
+    )
     report_path = out_dir / "report.html"
     report_path.write_text(html, encoding="utf-8")
     return report_path
@@ -97,3 +106,43 @@ def render_activity_pages(
         page.write_text(html, encoding="utf-8")
         written.append(page)
     return written
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def render_gallery(model: ReportModel, out_dir: Path) -> Path:
+    """Write ``out_dir/figures.html``: every figure grouped by section, browsable."""
+    sections = _inline_sections(model, out_dir)
+    for section in sections:
+        section["slug"] = _slug(section["title"])
+    figure_count = sum(len(section["figures"]) for section in sections)
+    html = (
+        _env()
+        .get_template("gallery.html.j2")
+        .render(sections=sections, figure_count=figure_count)
+    )
+    path = out_dir / "figures.html"
+    path.write_text(html, encoding="utf-8")
+    return path
+
+
+def render_catalog(rows: Sequence[ActivityRow], out_dir: Path) -> Path:
+    """Write ``out_dir/activities.html``: the full-history, sortable run catalog."""
+    html = _env().get_template("catalog.html.j2").render(activities=rows)
+    path = out_dir / "activities.html"
+    path.write_text(html, encoding="utf-8")
+    return path
+
+
+def render_index(figure_count: int, activity_count: int, out_dir: Path) -> Path:
+    """Write ``out_dir/index.html``: the landing linking report, figures, catalog."""
+    html = (
+        _env()
+        .get_template("index.html.j2")
+        .render(figure_count=figure_count, activity_count=activity_count)
+    )
+    path = out_dir / "index.html"
+    path.write_text(html, encoding="utf-8")
+    return path

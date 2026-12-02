@@ -1,0 +1,31 @@
+{% extends "_base.html.j2" %}
+{% set active = 'index' %}
+{% block title %}runlog{% endblock %}
+{% block head %}
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 16px; margin: 22px 0; }
+  .card { display: block; text-decoration: none; color: inherit; background: var(--surface);
+    border: 1px solid var(--line); border-radius: 12px; padding: 22px 20px;
+    box-shadow: var(--shadow); }
+  .card:hover { border-color: var(--accent); }
+  .card h2 { font-family: var(--serif); font-size: 19px; margin: 0 0 6px; }
+  .card p { color: var(--sub); font-size: 14px; margin: 0; }
+{% endblock %}
+{% block content %}
+  <h1>runlog</h1>
+  <p class="lede">Local running analytics over Strava, Apple Health and Runna.</p>
+  <div class="cards">
+    <a class="card" href="figures.html">
+      <h2>Figures &rarr;</h2>
+      <p>{{ figure_count }} analysis charts, grouped by theme.</p>
+    </a>
+    <a class="card" href="activities.html">
+      <h2>Activities &rarr;</h2>
+      <p>{{ activity_count }} runs, each with its streams, splits and physiology.</p>
+    </a>
+    <a class="card" href="report.html">
+      <h2>Report &rarr;</h2>
+      <p>The narrative dashboard: KPIs, training status and today's call.</p>
+    </a>
+  </div>
+{% endblock %}

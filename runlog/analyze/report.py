@@ -146,6 +146,9 @@ class ReportResult:
     report_html: Path | None = None
     activity_pages: list[Path] = field(default_factory=list)
     data_exports: list[Path] = field(default_factory=list)
+    gallery_html: Path | None = None
+    catalog_html: Path | None = None
+    index_html: Path | None = None
 
 
 # Report sections for the HTML dashboard: (title, narrative, figure stems).
@@ -989,11 +992,18 @@ def _run(
     if quarantined:
         text += f"\n\n{quarantined} run(s) quarantined (data errors, excluded)."
 
-    # Activities tab: a row per run, plus a full-resolution detail page each.
-    activity_rows, activity_details = activities_view.build_activities(
-        conn, runs, hr_max_value, hr_rest_value, sex
+    # Full run history: one detail page each (shared by the report's tab and the
+    # dedicated catalog), built once. The report's windowed tab is the subset of
+    # these rows whose runs fall in the --since window.
+    catalog_runs = metrics.canonical_run_activities(
+        conn, sports, min_distance_km=min_distance_km
     )
-    activity_pages = html_report.render_activity_pages(activity_details, out_dir)
+    catalog_rows, catalog_details = activities_view.build_activities(
+        conn, catalog_runs, hr_max_value, hr_rest_value, sex
+    )
+    activity_pages = html_report.render_activity_pages(catalog_details, out_dir)
+    window_ids = {int(r.activity_id) for r in runs}
+    activity_rows = [row for row in catalog_rows if row.activity_id in window_ids]
     produced.append(charts.pace_by_session_chart(activity_rows, training_dir))
 
     # Persist every computed series to the derived store and export tidy CSVs,
@@ -1059,12 +1069,21 @@ def _run(
         coverage=_coverage(conn, runs, quarantined, cost_source),
     )
     report_html = html_report.render(model, out_dir)
+    gallery_html = html_report.render_gallery(model, out_dir)
+    catalog_html = html_report.render_catalog(catalog_rows, out_dir)
+    figure_count = sum(
+        1 for s in model.sections for f in s.figures if (out_dir / f.path).exists()
+    )
+    index_html = html_report.render_index(figure_count, len(catalog_rows), out_dir)
     return ReportResult(
         charts=produced,
         summary_text=text,
         report_html=report_html,
         activity_pages=activity_pages,
         data_exports=data_exports,
+        gallery_html=gallery_html,
+        catalog_html=catalog_html,
+        index_html=index_html,
     )
 
 
