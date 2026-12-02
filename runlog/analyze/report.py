@@ -1567,14 +1567,15 @@ def _collect_candidates(
     """Assemble the full what-matters test family from computed results."""
     candidates: list[importance.Candidate] = []
     for label, lane, unit, series in trend_series:
-        values = [v for _, v in series]
+        fitted = stats.drop_leading_days(series)
+        values = [v for _, v in fitted]
         candidates.append(
             importance.Candidate(
                 kind="trend",
                 label=label,
                 lane=lane,
                 unit=unit,
-                trend=stats.trend_test(series),
+                trend=stats.trend_test(fitted),
                 sd=statistics.pstdev(values) if len(values) > 1 else None,
             )
         )
