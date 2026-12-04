@@ -361,7 +361,9 @@ _FIGURES: dict[str, tuple[str, str]] = {
     ),
     "critical_speed": (
         "Critical speed",
-        "Speed-duration best efforts fitted to the critical-speed model.",
+        "Speed-duration best efforts fitted to the critical-speed model. Efforts "
+        "are the fastest segments within runs, not time-trials; the band is the "
+        "95% CI on CS, and D' is soft when short efforts don't reach sprint speed.",
     ),
     "lactate_thresholds": (
         "Lactate thresholds",

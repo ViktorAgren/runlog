@@ -1015,10 +1015,15 @@ def critical_speed_chart(model: CsModel | None, out_dir: Path) -> Path:
             lw=1.2,
             label=f"CS {model.cs_mps:.2f} m/s",
         )
+        if model.cs_ci is not None:
+            ax.axhspan(*model.cs_ci, color=GOOD, alpha=0.1, lw=0)
+        caption = f"CS {model.cs_mps:.2f} m/s   D' {model.d_prime_m:.0f} m"
+        if not model.d_prime_trustworthy:
+            caption += "  (D' soft: in-run segments)"
         ax.text(
             0.98,
             0.05,
-            f"CS {model.cs_mps:.2f} m/s   D' {model.d_prime_m:.0f} m   r={model.r:.2f}",
+            caption,
             transform=ax.transAxes,
             ha="right",
             va="bottom",

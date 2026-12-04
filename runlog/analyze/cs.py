@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from scipy import stats
+
 from runlog.analyze import analytics, streams
 
 if TYPE_CHECKING:
@@ -30,8 +32,15 @@ if TYPE_CHECKING:
 # Best-effort distances used to fit the line: wide enough to separate the
 # anaerobic reserve (short) from the aerobic asymptote (long).
 CS_DISTANCES_M: tuple[float, ...] = (400.0, 1000.0, 2000.0, 5000.0)
-# A meaningful fit needs efforts at this many distinct distances.
-_MIN_POINTS = 2
+# A diagnosable fit needs a residual, so at least three distinct distances: a
+# two-point line is forced exactly through both points and reports no uncertainty.
+_MIN_POINTS = 3
+
+# D' is an anaerobic reserve, so it is only anchored when the shortest effort
+# actually probes the anaerobic domain -- runs clearly faster than CS. Our
+# efforts are the fastest segments *within* ordinary runs, not sprints, so when
+# the fastest effort barely exceeds CS the D' estimate is unanchored.
+_D_PRIME_MIN_SPEED_MARGIN = 0.25
 
 
 @dataclass(frozen=True)
@@ -48,12 +57,36 @@ class CsModel:
     d_prime_m: float  # anaerobic distance reserve
     r: float  # correlation of the linear fit
     points: list[CsPoint]
+    cs_ci: tuple[float, float] | None = None  # 95% CI on CS (m/s)
+    d_prime_ci: tuple[float, float] | None = None  # 95% CI on D' (m)
+    d_prime_trustworthy: bool = True  # False when efforts don't anchor D'
 
     def predict_seconds(self, distance_m: float) -> float | None:
         """Time to cover ``distance_m`` per the model (None inside the reserve)."""
         if distance_m <= self.d_prime_m or self.cs_mps <= 0:
             return None
         return (distance_m - self.d_prime_m) / self.cs_mps
+
+
+def _confidence_intervals(
+    ts: Sequence[float],
+    ds: Sequence[float],
+    cs: float,
+    d_prime: float,
+    mean_t: float,
+    stt: float,
+    n: int,
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """95% t-intervals for the slope (CS) and intercept (D') of the OLS fit."""
+    sse = sum((d - (cs * t + d_prime)) ** 2 for t, d in zip(ts, ds, strict=True))
+    s2 = sse / (n - 2)
+    se_cs = math.sqrt(s2 / stt)
+    se_dp = math.sqrt(s2 * (1 / n + mean_t**2 / stt))
+    tcrit = float(stats.t.ppf(0.975, n - 2))
+    return (
+        (round(cs - tcrit * se_cs, 3), round(cs + tcrit * se_cs, 3)),
+        (round(d_prime - tcrit * se_dp, 1), round(d_prime + tcrit * se_dp, 1)),
+    )
 
 
 def fit_cs(points: Sequence[CsPoint]) -> CsModel | None:
@@ -80,11 +113,16 @@ def fit_cs(points: Sequence[CsPoint]) -> CsModel | None:
         return None
     d_prime = mean_d - cs * mean_t
     r = std / math.sqrt(stt * sdd) if sdd else 0.0
+    cs_ci, d_prime_ci = _confidence_intervals(ts, ds, cs, d_prime, mean_t, stt, n)
+    fastest_mps = max(p.distance_m / p.seconds for p in points)
     return CsModel(
         cs_mps=round(cs, 3),
         d_prime_m=round(d_prime, 1),
         r=round(r, 3),
         points=list(points),
+        cs_ci=cs_ci,
+        d_prime_ci=d_prime_ci,
+        d_prime_trustworthy=(fastest_mps - cs) / cs >= _D_PRIME_MIN_SPEED_MARGIN,
     )
 
 

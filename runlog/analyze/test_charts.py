@@ -218,15 +218,14 @@ def test_load_response_chart_writes_png(tmp_path: Path) -> None:
 
 
 def test_critical_speed_and_readiness_charts_write_png(tmp_path: Path) -> None:
-    from runlog.analyze.cs import CsModel, CsPoint
+    from runlog.analyze.cs import CsPoint, fit_cs
     from runlog.analyze.readiness import ReadinessDay
 
-    model = CsModel(
-        cs_mps=4.5,
-        d_prime_m=180.0,
-        r=0.99,
-        points=[CsPoint(1000.0, 200.0), CsPoint(5000.0, 1100.0)],
-    )
+    # A real fit so the chart draws the CS confidence band and, because the
+    # efforts never reach sprint speed, the soft-D' caption branch.
+    model = fit_cs([CsPoint(d, (d - 100.0) / 4.0) for d in (580.0, 1300.0, 4900.0)])
+    assert model is not None and model.cs_ci is not None
+    assert not model.d_prime_trustworthy
     assert _wrote_png(charts.critical_speed_chart(model, tmp_path))
     days = [ReadinessDay(date(2026, 6, d), 50.0 + d, {}) for d in range(1, 6)]
     assert _wrote_png(charts.readiness_chart(days, tmp_path))
