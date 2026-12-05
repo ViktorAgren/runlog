@@ -85,6 +85,28 @@ _UNCHARTED_MARKERS = frozenset({"spo2", "walking_asymmetry"})
 # the watch was not worn for activity (a gap), not that effort was resting.
 _MET_RESTING_FLOOR = 1.0
 
+# A wear-dependent daily total (steps, active energy) far below the typical level
+# means the watch was not worn, not that the day was that quiet; drop days under
+# this fraction of the series median so the near-zero gap floor leaves the chart.
+_WEAR_GAP_FRACTION = 0.1
+
+
+def _drop_gap_days(daily: Sequence[tuple[date, float]]) -> list[tuple[date, float]]:
+    """Drop watch-off gap days from a wear-dependent daily total.
+
+    Only for metrics a worn watch always makes substantial (steps, active energy),
+    where a near-zero day is non-wear -- never for metrics legitimately zero on a
+    rest day (exercise minutes, flights). Falls back to the full series when too
+    few days survive.
+    """
+    values = [v for _, v in daily]
+    if len(values) < 3:
+        return list(daily)
+    floor = _WEAR_GAP_FRACTION * statistics.median(values)
+    kept = [(d, v) for d, v in daily if v >= floor]
+    return kept if len(kept) >= 3 else list(daily)
+
+
 # Enriched per-run form/effort fields plotted as daily-marker trend charts,
 # each gated on having data so sources lacking the field emit no empty figure.
 _FormAccessor = Callable[[metrics.Run], "float | None"]
@@ -124,6 +146,9 @@ class ReportResult:
     report_html: Path | None = None
     activity_pages: list[Path] = field(default_factory=list)
     data_exports: list[Path] = field(default_factory=list)
+    gallery_html: Path | None = None
+    catalog_html: Path | None = None
+    index_html: Path | None = None
 
 
 # Report sections for the HTML dashboard: (title, narrative, figure stems).
@@ -633,6 +658,8 @@ def _run(
             daily_series[metric] = [
                 (d, v) for d, v in daily_series[metric] if v > _MET_RESTING_FLOOR
             ]
+        elif metric == "steps":
+            daily_series[metric] = _drop_gap_days(daily_series[metric])
         if daily_series[metric]:
             produced.append(
                 charts.marker_chart(
@@ -673,8 +700,8 @@ def _run(
             )
         )
         trend_series.append(("TDEE trend", "energy", "kcal/30d", tdee_daily))
-    active_daily = metrics.daily_means(
-        metrics.metric_series(conn, "active_energy", since=since)
+    active_daily = _drop_gap_days(
+        metrics.daily_means(metrics.metric_series(conn, "active_energy", since=since))
     )
     if active_daily:
         produced.append(
@@ -965,11 +992,18 @@ def _run(
     if quarantined:
         text += f"\n\n{quarantined} run(s) quarantined (data errors, excluded)."
 
-    # Activities tab: a row per run, plus a full-resolution detail page each.
-    activity_rows, activity_details = activities_view.build_activities(
-        conn, runs, hr_max_value, hr_rest_value, sex
+    # Full run history: one detail page each (shared by the report's tab and the
+    # dedicated catalog), built once. The report's windowed tab is the subset of
+    # these rows whose runs fall in the --since window.
+    catalog_runs = metrics.canonical_run_activities(
+        conn, sports, min_distance_km=min_distance_km
     )
-    activity_pages = html_report.render_activity_pages(activity_details, out_dir)
+    catalog_rows, catalog_details = activities_view.build_activities(
+        conn, catalog_runs, hr_max_value, hr_rest_value, sex
+    )
+    activity_pages = html_report.render_activity_pages(catalog_details, out_dir)
+    window_ids = {int(r.activity_id) for r in runs}
+    activity_rows = [row for row in catalog_rows if row.activity_id in window_ids]
     produced.append(charts.pace_by_session_chart(activity_rows, training_dir))
 
     # Persist every computed series to the derived store and export tidy CSVs,
@@ -1035,12 +1069,21 @@ def _run(
         coverage=_coverage(conn, runs, quarantined, cost_source),
     )
     report_html = html_report.render(model, out_dir)
+    gallery_html = html_report.render_gallery(model, out_dir)
+    catalog_html = html_report.render_catalog(catalog_rows, out_dir)
+    figure_count = sum(
+        1 for s in model.sections for f in s.figures if (out_dir / f.path).exists()
+    )
+    index_html = html_report.render_index(figure_count, len(catalog_rows), out_dir)
     return ReportResult(
         charts=produced,
         summary_text=text,
         report_html=report_html,
         activity_pages=activity_pages,
         data_exports=data_exports,
+        gallery_html=gallery_html,
+        catalog_html=catalog_html,
+        index_html=index_html,
     )
 
 
@@ -1567,14 +1610,15 @@ def _collect_candidates(
     """Assemble the full what-matters test family from computed results."""
     candidates: list[importance.Candidate] = []
     for label, lane, unit, series in trend_series:
-        values = [v for _, v in series]
+        fitted = stats.drop_leading_days(series)
+        values = [v for _, v in fitted]
         candidates.append(
             importance.Candidate(
                 kind="trend",
                 label=label,
                 lane=lane,
                 unit=unit,
-                trend=stats.trend_test(series),
+                trend=stats.trend_test(fitted),
                 sd=statistics.pstdev(values) if len(values) > 1 else None,
             )
         )

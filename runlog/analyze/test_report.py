@@ -244,6 +244,19 @@ def test_report_run_writes_charts_and_summary(tmp_path: Path) -> None:
     assert "Performance limiters" in result.summary_text
     assert result.report_html is not None
     assert "Primary limiter" in result.report_html.read_text()
+    # The dedicated browsable pages are emitted beside the report.
+    assert result.index_html is not None and result.index_html.exists()
+    assert (
+        result.gallery_html is not None and result.gallery_html.name == "figures.html"
+    )
+    assert (
+        result.catalog_html is not None
+        and result.catalog_html.name == "activities.html"
+    )
+    assert "<figure>" in result.gallery_html.read_text()
+    assert "location.href='activities/" in result.catalog_html.read_text()
+    # Every run gets a detail page the catalog links to.
+    assert list((tmp_path / "out" / "activities").glob("*.html"))
 
 
 def test_ensemble_race_predictions_empty_without_efforts() -> None:
@@ -336,3 +349,20 @@ def test_efficiency_tone_is_neutral_unless_significant() -> None:
         report._efficiency_tone(0.006, None),
     ]
     assert cases == ["neutral", "good", "warn", "neutral"]
+
+
+def test_drop_gap_days_removes_watch_off_floors() -> None:
+    # Steps far below the median are watch-off gaps, not quiet days: the near-zero
+    # floor days drop while the legitimate days stay.
+    daily = [
+        (date(2026, 5, 1), 12000.0),
+        (date(2026, 5, 2), 11000.0),
+        (date(2026, 5, 3), 50.0),
+        (date(2026, 5, 4), 13000.0),
+        (date(2026, 5, 5), 100.0),
+    ]
+    assert report._drop_gap_days(daily) == [
+        (date(2026, 5, 1), 12000.0),
+        (date(2026, 5, 2), 11000.0),
+        (date(2026, 5, 4), 13000.0),
+    ]

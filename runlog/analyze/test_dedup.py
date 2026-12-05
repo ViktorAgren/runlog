@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime
 
 from runlog.analyze import dedup
 
@@ -63,3 +64,23 @@ def test_pick_canonical_outdoor_prefers_strava_over_lower_id() -> None:
 def test_pick_canonical_tie_breaks_on_lowest_id() -> None:
     meta = {7: ("strava", False), 3: ("strava", False)}
     assert dedup._pick_canonical([7, 3], meta) == 3
+
+
+def test_unlinked_duplicate_ids_collapses_a_near_duplicate() -> None:
+    base = datetime(2026, 10, 10, 7, 0, tzinfo=UTC)
+    rows = [
+        (1, "strava", False, base, 5010.0),
+        (2, "apple_health", False, base.replace(second=3), 5008.0),
+        (3, "strava", False, base.replace(hour=18), 8000.0),  # distinct evening run
+    ]
+    # 1 and 2 are one physical run; strava is canonical over apple, so 2 drops.
+    assert dedup.unlinked_duplicate_ids(rows) == {2}
+
+
+def test_unlinked_duplicate_ids_keeps_distinct_runs() -> None:
+    base = datetime(2026, 10, 10, 7, 0, tzinfo=UTC)
+    rows = [
+        (1, "strava", False, base, 5000.0),
+        (2, "strava", False, base.replace(hour=18), 5000.0),  # same dist, hours apart
+    ]
+    assert dedup.unlinked_duplicate_ids(rows) == set()

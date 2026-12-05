@@ -65,6 +65,39 @@ def _write_figure(out_dir: Path, rel: str) -> None:
     style.save(fig, path.parent, path.name)
 
 
+def _detail() -> ActivityDetail:
+    return ActivityDetail(
+        activity_id=7,
+        title="Treadmill · Easy · 2026-06-01",
+        subtitle="Monday · runna",
+        session="Easy",
+        elevation_m=None,
+        header=[("Distance", "5.00 km")],
+        analysis=[("Pacing", "even (+0.2%)")],
+        charts=[
+            Chart(
+                title="Heart rate",
+                unit="bpm",
+                color="#dc2626",
+                y_format="int",
+                points=[(0.0, 140.0), (1.0, 150.0)],
+                min_span=20.0,
+            )
+        ],
+        zones=[ZoneBand("Z2", "Endurance", "134-148", 900, 100)],
+        thresholds=[("LT1 (aerobic)", "148 bpm")],
+        intervals=None,
+        laps=[LapRow(1, "1.00", "5:00", "5:00/km", 145, 160, 170)],
+        load=52,
+        ef=1.33,
+        gap_s=None,
+        decoupling_pct=1.2,
+        easy_pct=80.0,
+        moderate_pct=15.0,
+        hard_pct=5.0,
+    )
+
+
 def test_render_embeds_figures_and_kpis(tmp_path: Path) -> None:
     _write_figure(tmp_path, "analytics/pmc.svg")
     model = ReportModel(
@@ -140,41 +173,83 @@ def test_render_includes_activities_tab_and_rows(tmp_path: Path) -> None:
     assert analytical == (True, True, True, True)
 
 
+def test_render_gallery_groups_figures_by_section(tmp_path: Path) -> None:
+    _write_figure(tmp_path, "analytics/pmc.svg")
+    _write_figure(tmp_path, "training/weekly_volume.svg")
+    model = ReportModel(
+        title="r",
+        subtitle="s",
+        generated_at="t",
+        kpis=[],
+        sections=[
+            Section(
+                "Fitness & form",
+                "Balance.",
+                [FigureRef("Fitness · Fatigue · Form", "analytics/pmc.svg")],
+            ),
+            Section(
+                "Volume & consistency",
+                "How much.",
+                [FigureRef("Weekly volume", "training/weekly_volume.svg")],
+            ),
+        ],
+    )
+    page = html_report.render_gallery(model, tmp_path)
+    html = page.read_text(encoding="utf-8")
+    checks = (
+        page.name == "figures.html",
+        '<section class="sec" id="fitness-form">' in html,  # slugged anchor
+        '<section class="sec" id="volume-consistency">' in html,
+        html.count("<figure>") == 2,  # both figures inlined
+        "2 figures across" in html,  # the count in the lede
+        "<svg" in html and "analytics/pmc.svg" not in html,  # embedded, not linked
+    )
+    assert checks == (True, True, True, True, True, True)
+
+
+def test_render_catalog_lists_every_run_linking_to_its_page(tmp_path: Path) -> None:
+    page = html_report.render_catalog([_row()], tmp_path)
+    html = page.read_text(encoding="utf-8")
+    checks = (
+        page.name == "activities.html",
+        "location.href='activities/7.html'" in html,  # row navigates to its page
+        'id="acts"' in html and "sortActs(" in html,  # sortable table
+        "2026-06-01" in html and "5:00/km" in html,  # the run's vitals
+        '<span class="badge pr">PR</span>' in html,
+    )
+    assert checks == (True, True, True, True, True)
+
+
+def test_render_index_links_the_three_surfaces(tmp_path: Path) -> None:
+    page = html_report.render_index(42, 300, tmp_path)
+    html = page.read_text(encoding="utf-8")
+    checks = (
+        page.name == "index.html",
+        'href="figures.html"' in html,
+        'href="activities.html"' in html,
+        'href="report.html"' in html,
+        "42 analysis charts" in html,
+        "300 runs" in html,
+    )
+    assert checks == (True, True, True, True, True, True)
+
+
+def test_render_activity_pages_clears_stale_orphans(tmp_path: Path) -> None:
+    activities = tmp_path / "activities"
+    activities.mkdir()
+    (activities / "999.html").write_text("stale", encoding="utf-8")
+
+    html_report.render_activity_pages([_detail()], tmp_path)
+
+    # The folder matches the current run set: the orphan is gone, the run is written.
+    assert not (activities / "999.html").exists()
+    assert (activities / "7.html").exists()
+
+
 def test_render_activity_pages_writes_a_page_with_chart_and_laps(
     tmp_path: Path,
 ) -> None:
-    detail = ActivityDetail(
-        activity_id=7,
-        title="Treadmill · Easy · 2026-06-01",
-        subtitle="Monday · runna",
-        session="Easy",
-        elevation_m=None,
-        header=[("Distance", "5.00 km")],
-        analysis=[("Pacing", "even (+0.2%)")],
-        charts=[
-            Chart(
-                title="Heart rate",
-                unit="bpm",
-                color="#dc2626",
-                y_format="int",
-                points=[(0.0, 140.0), (1.0, 150.0)],
-                min_span=20.0,
-            )
-        ],
-        zones=[ZoneBand("Z2", "Endurance", "134-148", 900, 100)],
-        thresholds=[("LT1 (aerobic)", "148 bpm")],
-        intervals=None,
-        laps=[LapRow(1, "1.00", "5:00", "5:00/km", 145, 160, 170)],
-        load=52,
-        ef=1.33,
-        gap_s=None,
-        decoupling_pct=1.2,
-        easy_pct=80.0,
-        moderate_pct=15.0,
-        hard_pct=5.0,
-    )
-
-    pages = html_report.render_activity_pages([detail], tmp_path)
+    pages = html_report.render_activity_pages([_detail()], tmp_path)
 
     assert [p.name for p in pages] == ["7.html"]
     html = pages[0].read_text(encoding="utf-8")

@@ -8,11 +8,24 @@ formulas, so these tests pin the implementation to known-correct numbers.
 from __future__ import annotations
 
 import math
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from runlog.analyze import stats
+
+
+def test_drop_leading_days_trims_the_onboarding_ramp() -> None:
+    series = [(date(2026, 5, 1) + timedelta(days=i), float(i)) for i in range(30)]
+    trimmed = stats.drop_leading_days(series, days=14)
+    assert trimmed[0][0] == date(2026, 5, 15)
+    assert len(trimmed) == 16
+
+
+def test_drop_leading_days_keeps_full_series_when_trim_too_aggressive() -> None:
+    series = [(date(2026, 5, 1) + timedelta(days=i), float(i)) for i in range(5)]
+    assert stats.drop_leading_days(series, days=14) == series
+    assert stats.drop_leading_days([]) == []
 
 
 class TestStudentsT:

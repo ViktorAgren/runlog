@@ -538,9 +538,13 @@ def marker_chart(
     ylabel: str,
     filename: str,
     out_dir: Path,
-    trend_window: int = 14,
+    ramp_trim_days: int = stats.RAMP_TRIM_DAYS,
 ) -> Path:
-    """Faint daily values with an OLS trend line, ±1σ ribbon, and a current call-out."""
+    """Faint daily values with an OLS trend line, ±1σ ribbon, and a current call-out.
+
+    The trend is fit over the series minus its leading onboarding ramp, so the
+    warm-up start is not read as a lasting slope; the scatter still shows every day.
+    """
     fig, ax = style.figure(title, "Daily values with a linear trend", "Date", ylabel)
     if daily:
         days = [d for d, _ in daily]
@@ -548,7 +552,7 @@ def marker_chart(
         ax.scatter(
             days, values, s=14, color=MUTED, alpha=0.4, label="Daily", rasterized=True
         )
-        style.trend_annotation(ax, list(daily))
+        style.trend_annotation(ax, stats.drop_leading_days(list(daily), ramp_trim_days))
         style.latest_callout(ax, days[-1], values[-1], style.sig_value(values[-1]))
         ax.legend(loc="lower left")
     style.date_axis(ax)
