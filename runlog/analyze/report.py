@@ -55,7 +55,7 @@ from runlog.db import queries, store
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from datetime import date
     from pathlib import Path
 
@@ -84,6 +84,22 @@ _UNCHARTED_MARKERS = frozenset({"spo2", "walking_asymmetry"})
 # Apple's physical-effort baseline is ~1.0 MET; a daily mean at that floor means
 # the watch was not worn for activity (a gap), not that effort was resting.
 _MET_RESTING_FLOOR = 1.0
+
+# Sessions whose pace varies on purpose (rest + reps), so their within-run split
+# stats are not a pacing-discipline signal; excluded from the pacing trend.
+_STRUCTURED_SESSIONS = frozenset({"Intervals", "VO2max"})
+
+
+def _continuous_runs(
+    runs: Sequence[metrics.Run], sessions: Mapping[int, str]
+) -> list[metrics.Run]:
+    """Runs whose detected session is a continuous effort (pacing-meaningful)."""
+    return [
+        run
+        for run in runs
+        if sessions.get(int(run.activity_id)) not in _STRUCTURED_SESSIONS
+    ]
+
 
 # Enriched per-run form/effort fields plotted as daily-marker trend charts,
 # each gated on having data so sources lacking the field emit no empty figure.
@@ -154,6 +170,8 @@ _SECTION_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "pace_over_time",
             "pace_by_session",
+            "negative_split",
+            "pace_evenness",
             "grade_adjusted_pace",
             "best_effort_pace",
             "best_effort_progression",
@@ -280,6 +298,19 @@ _FIGURES: dict[str, tuple[str, str]] = {
         "Pace by session type",
         "Pace distribution by detected session type; structured sessions "
         "(intervals, threshold, tempo) use their work-rep pace, not the whole run.",
+    ),
+    "negative_split": (
+        "Negative split",
+        "Second-half-faster % per continuous run over time; positive means held "
+        "back then finished faster. The pace-domain counterpart to Durability "
+        "(efficiency fade) — together they separate slowing down from paying more "
+        "heart rate to hold pace. Structured intervals are excluded.",
+    ),
+    "pace_evenness": (
+        "Pace evenness",
+        "Within-run km-split pace variability (CV; lower is steadier) per "
+        "continuous run over time. Structured intervals, where varied pace is "
+        "intentional, are excluded.",
     ),
     "grade_adjusted_pace": (
         "Grade-adjusted pace",
@@ -973,6 +1004,37 @@ def _run(
     )
     activity_pages = html_report.render_activity_pages(activity_details, out_dir)
     produced.append(charts.pace_by_session_chart(activity_rows, training_dir))
+
+    # Pacing discipline over time, on continuous runs only (structured intervals
+    # vary pace on purpose, so their split stats aren't a discipline signal).
+    sessions = {int(row.activity_id): row.session for row in activity_rows}
+    continuous = _continuous_runs(runs, sessions)
+    negative_split = streams.run_stream_series(
+        conn, continuous, streams.pacing_negative_split_pct
+    )
+    pace_evenness = streams.run_stream_series(
+        conn, continuous, streams.pacing_evenness_cv
+    )
+    if negative_split:
+        produced.append(
+            charts.marker_chart(
+                negative_split,
+                "Negative split (continuous runs)",
+                "2nd half faster (%)",
+                "negative_split.svg",
+                training_dir,
+            )
+        )
+    if pace_evenness:
+        produced.append(
+            charts.marker_chart(
+                pace_evenness,
+                "Pace evenness (continuous runs)",
+                "split CV (lower = steadier)",
+                "pace_evenness.svg",
+                training_dir,
+            )
+        )
 
     # Persist every computed series to the derived store and export tidy CSVs,
     # so the timeseries are queryable/exportable without a recompute.
