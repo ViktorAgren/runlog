@@ -101,6 +101,18 @@ def test_pacing_stats_detects_negative_split() -> None:
     )
 
 
+def test_pacing_accessors_pull_fields_or_none() -> None:
+    first_km = [_sample(d, float(d)) for d in range(0, 1001, 100)]
+    second_km = [_sample(1000 + i * 50, 1000.0 + i * 100) for i in range(1, 11)]
+    full = [*first_km, *second_km]
+    assert streams.pacing_negative_split_pct(full) == 50.0
+    assert streams.pacing_evenness_cv(full) == 0.333
+    # Under a kilometre there are fewer than two splits, so both return None.
+    short = [_sample(d, float(d)) for d in range(0, 501, 100)]
+    assert streams.pacing_negative_split_pct(short) is None
+    assert streams.pacing_evenness_cv(short) is None
+
+
 def _store_run_with_stream(count: int = 10) -> tuple[sqlite3.Connection, ActivityId]:
     conn = store.connect(":memory:")  # type: ignore[arg-type]
     store.init_db(conn)

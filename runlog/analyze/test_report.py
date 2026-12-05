@@ -10,6 +10,7 @@ from runlog.analyze import analytics, metrics, report, summary
 from runlog.db import store
 from runlog.domain import (
     Activity,
+    ActivityId,
     ActivityRecord,
     HealthMetric,
     Source,
@@ -47,6 +48,27 @@ def _add_run(
             stream=stream,
         ),
     )
+
+
+def _run(activity_id: int) -> metrics.Run:
+    return metrics.Run(
+        activity_id=ActivityId(activity_id),
+        source="strava",
+        start=datetime(2026, 6, 1, 7, tzinfo=UTC),
+        distance_m=5000.0,
+        moving_s=1500,
+        avg_pace_s_per_km=300.0,
+        avg_hr=150.0,
+        max_hr=170.0,
+    )
+
+
+def test_continuous_runs_drops_structured_keeps_continuous_and_unlabeled() -> None:
+    runs = [_run(i) for i in (1, 2, 3, 4, 5)]
+    sessions = {1: "Easy", 2: "Intervals", 3: "Threshold", 4: "VO2max"}
+    # Run 5 has no session label; an unclassified run defaults to continuous.
+    kept = report._continuous_runs(runs, sessions)
+    assert [int(r.activity_id) for r in kept] == [1, 3, 5]
 
 
 def test_build_summary_text_includes_key_sections() -> None:
@@ -257,6 +279,53 @@ def test_report_run_writes_charts_and_summary(tmp_path: Path) -> None:
     assert "location.href='activities/" in result.catalog_html.read_text()
     # Every run gets a detail page the catalog links to.
     assert list((tmp_path / "out" / "activities").glob("*.html"))
+
+
+def _add_continuous_run(conn: sqlite3.Connection, when: datetime) -> None:
+    # A cumulative-distance stream spanning >2 km yields at least two km splits,
+    # so pacing stats exist; no per-point HR, so the session reads as a plain
+    # continuous "Run" (not a structured interval session).
+    stream = tuple(
+        StreamPoint(offset_s=i, distance_m=float(i) * 3.0) for i in range(700)
+    )
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId(f"strava:{when.isoformat()}"),
+                sport_type="Run",
+                start_time_utc=when,
+                distance_m=2097.0,
+                moving_s=700,
+                avg_pace_s_per_km=334.0,
+                avg_hr=140.0,
+            ),
+            stream=stream,
+        ),
+    )
+
+
+def test_report_run_emits_pacing_trends_for_continuous_runs(tmp_path: Path) -> None:
+    db_path = tmp_path / "runlog.db"
+    conn = store.connect(db_path)
+    store.init_db(conn)
+    for week in range(3):
+        _add_continuous_run(conn, datetime(2026, 6, 1 + week * 7, 7, tzinfo=UTC))
+    conn.close()
+
+    result = report.run(db_path, tmp_path / "out")
+
+    pacing = {
+        (p.parent.name, p.name)
+        for p in result.charts
+        if p.name in {"negative_split.svg", "pace_evenness.svg"}
+    }
+    assert pacing == {
+        ("training", "negative_split.svg"),
+        ("training", "pace_evenness.svg"),
+    }
+    assert all(p.exists() for p in result.charts)
 
 
 def test_ensemble_race_predictions_empty_without_efforts() -> None:
