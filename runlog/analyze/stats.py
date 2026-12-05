@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from runlog.analyze import analytics
@@ -165,6 +166,28 @@ def trend_test(points: Sequence[tuple[date, float]]) -> TrendTest | None:
         p=_two_sided_p(trend.slope_per_day / se, df),
         n=n,
     )
+
+
+# Days of onboarding ramp trimmed before a display trend is fit, so the warm-up
+# start is not read as a lasting slope (mirrors the ACWR 14-day warm-up).
+RAMP_TRIM_DAYS = 14
+
+
+def drop_leading_days(
+    points: Sequence[tuple[date, float]], days: int = RAMP_TRIM_DAYS
+) -> list[tuple[date, float]]:
+    """Drop the first ``days`` of a date-sorted series before fitting its trend.
+
+    A trend fit over an onboarding ramp reads the warm-up as a lasting slope;
+    trimming the lead lets it describe the established period (the caller still
+    shows the full series as scatter). Falls back to the full series when
+    trimming would leave too few points to fit.
+    """
+    if not points:
+        return list(points)
+    cutoff = points[0][0] + timedelta(days=days)
+    trimmed = [p for p in points if p[0] >= cutoff]
+    return trimmed if len(trimmed) >= 3 else list(points)
 
 
 # --- Correlation inference ----------------------------------------------------

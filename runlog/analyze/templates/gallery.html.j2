@@ -1,0 +1,46 @@
+{% extends "_base.html.j2" %}
+{% set active = 'figures' %}
+{% block title %}Figures · runlog{% endblock %}
+{% block head %}
+  .toc { position: sticky; top: 52px; background: var(--paper); padding: 10px 0;
+    display: flex; flex-wrap: wrap; gap: 6px 14px; border-bottom: 1px solid var(--line);
+    margin-bottom: 8px; z-index: 5; }
+  .toc a { color: var(--sub); font-size: 13px; text-decoration: none; }
+  .toc a:hover { color: var(--accent); }
+  .sec { padding-top: 30px; }
+  .sec h2 { font-family: var(--serif); font-size: 21px; margin: 0 0 4px;
+    scroll-margin-top: 120px; }
+  .sec .narr { color: var(--sub); font-size: 14px; margin: 0 0 16px; max-width: 72ch; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 18px; }
+  figure { margin: 0; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; box-shadow: var(--shadow); min-width: 0; }
+  figure svg { width: 100%; height: auto; display: block; }
+  figcaption { margin-top: 10px; }
+  figcaption .t { font-weight: 600; font-size: 14px; }
+  figcaption .c { color: var(--sub); font-size: 13px; }
+{% endblock %}
+{% block content %}
+  <h1>Figures</h1>
+  <p class="lede">Every analysis chart in one place — {{ figure_count }} figures across
+    {{ sections|length }} sections.</p>
+  <div class="toc">
+    {% for s in sections %}<a href="#{{ s.slug }}">{{ s.title }}</a>{% endfor %}
+  </div>
+  {% for s in sections %}
+  <section class="sec" id="{{ s.slug }}">
+    <h2>{{ s.title }}</h2>
+    {% if s.narrative %}<p class="narr">{{ s.narrative }}</p>{% endif %}
+    <div class="grid">
+      {% for f in s.figures %}
+      <figure>
+        {{ f.svg|safe }}
+        <figcaption>
+          <div class="t">{{ f.title }}</div>
+          {% if f.caption %}<div class="c">{{ f.caption }}</div>{% endif %}
+        </figcaption>
+      </figure>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+{% endblock %}

@@ -183,7 +183,13 @@ def canonical_run_activities(
                 is_indoor=bool(row["is_indoor"]),
             )
         )
-    return runs
+    drop = dedup.unlinked_duplicate_ids(
+        [
+            (int(r.activity_id), r.source, r.is_indoor, r.start, r.distance_m)
+            for r in runs
+        ]
+    )
+    return [r for r in runs if int(r.activity_id) not in drop] if drop else runs
 
 
 def _is_quarantined(flags: str | None) -> bool:
