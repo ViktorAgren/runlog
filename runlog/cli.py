@@ -347,14 +347,23 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     hr_max, hr_rest = _hr_from(args, cfg)
     profile = build_profile(conn, hr_max=hr_max, hr_rest=hr_rest, sex=cfg.sex)
 
+    from runlog.coach import limiters, render
+
+    limiter_card = limiters.build_limiters(
+        conn, hr_max=hr_max, hr_rest=hr_rest, sex=cfg.sex
+    )
+    limiter_note = render.plan_prompt_note(limiter_card)
+
     if args.dry_run:
         from runlog.plan.prompt import dry_run_text
 
-        print(dry_run_text(profile, request))
+        print(dry_run_text(profile, request, limiter_note))
         return 0
 
     try:
-        plan = generator.generate(profile, request, model=args.model)
+        plan = generator.generate(
+            profile, request, model=args.model, limiter_note=limiter_note
+        )
     except (anthropic.AnthropicError, RuntimeError) as error:
         print(
             f"Plan generation failed: {error}\n"

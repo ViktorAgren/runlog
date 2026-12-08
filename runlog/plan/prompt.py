@@ -45,6 +45,10 @@ COACH_SYSTEM = (
     "in the summary and lean the harder bands (Threshold/Interval/Rep/goal-pace) "
     "toward that measured evidence rather than the VDOT table — while keeping "
     "Easy/Recovery genuinely easy. "
+    "(9) If the athlete data includes a PRIMARY LIMITER line, treat it as the "
+    "plan's focus: weight the quality sessions and each week's focus toward that "
+    "limiter's prescription, while keeping the block safe and progressive. If no "
+    "clear limiter is flagged, keep the plan balanced across axes. "
     "Explain your reasoning in each week's notes and the summary. "
     "Fill every field of the required structured format."
 )
@@ -64,14 +68,16 @@ _FORMAT_HINT = (
 )
 
 
-def dry_run_text(profile: AthleteProfile, request: PlanRequest) -> str:
+def dry_run_text(
+    profile: AthleteProfile, request: PlanRequest, limiter_note: str | None = None
+) -> str:
     """The full prompt as pasteable text (for Claude Code / claude.ai)."""
     return "\n\n".join(
         [
             "=== SYSTEM (coach instructions) ===",
             COACH_SYSTEM,
             "=== REQUEST + ATHLETE DATA ===",
-            build_user_message(profile, request),
+            build_user_message(profile, request, limiter_note),
             "=== OUTPUT FORMAT ===",
             _FORMAT_HINT,
         ]
@@ -115,7 +121,9 @@ def _zones_block(profile: AthleteProfile) -> str:
     return "\n".join(rows)
 
 
-def build_user_message(profile: AthleteProfile, request: PlanRequest) -> str:
+def build_user_message(
+    profile: AthleteProfile, request: PlanRequest, limiter_note: str | None = None
+) -> str:
     """Serialize the goal, constraints, and athlete data into the user turn."""
     goal = request.goal
     if request.target_time:
@@ -159,6 +167,7 @@ def build_user_message(profile: AthleteProfile, request: PlanRequest) -> str:
             f"- Efficiency trend: {profile.efficiency_trend_per_month} per month",
             f"- VO2max {profile.vo2max}, resting HR {profile.resting_hr}",
             *_advanced_lines(profile.advanced),
+            *(["", limiter_note] if limiter_note else []),
             "",
             _zones_block(profile),
         ]

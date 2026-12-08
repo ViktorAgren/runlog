@@ -186,3 +186,26 @@ def render_limiters(card: LimiterCard) -> str:
         )
         lines.append(_row("  do", f.prescription))
     return "\n".join(lines)
+
+
+def plan_prompt_note(card: LimiterCard) -> str:
+    """The limiter diagnosis as a compact directive for the plan-generation prompt."""
+    top = card.findings[0]
+    if top.severity < 0.5:
+        return (
+            "PRIMARY LIMITER: none clear — every axis sits near the athlete's "
+            f"performance curve (strongest: {top.axis} {top.severity:.1f}/3). "
+            "Keep the plan balanced; there is no single weakness to target."
+        )
+    lines = [
+        f"PRIMARY LIMITER: {top.axis} (severity {top.severity:.1f}/3, confidence "
+        f"{card.confidence}) — bias the plan's emphasis toward fixing it.",
+    ]
+    if card.confidence_note is not None:
+        lines.append(f"- confidence note: {card.confidence_note}")
+    lines += [
+        f"- {f.axis} ({f.severity:.1f}/3): {'; '.join(f.reasons)} → {f.prescription}"
+        for f in card.findings
+        if f.severity >= 0.5
+    ]
+    return "\n".join(lines)
