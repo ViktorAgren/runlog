@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from runlog.analyze import analytics, cs, metrics, race
+from runlog.analyze import analytics, cs, metrics, physiology, race
 from runlog.db import queries
 from runlog.plan import targets
 
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from runlog.analyze.analytics import EffortRecord
     from runlog.analyze.metrics import Run
+    from runlog.analyze.physiology import IntensityDistribution
     from runlog.config import Sex
     from runlog.plan.targets import TrainingZone
 
@@ -98,6 +99,8 @@ class AthleteProfile:
     vdot: float | None = None
     zones: list[TrainingZone] = field(default_factory=list)
     advanced: AdvancedFitness | None = None
+    intensity: IntensityDistribution | None = None
+    polarization_index: float | None = None
 
 
 def _median_resting_hr(conn: sqlite3.Connection) -> float:
@@ -141,6 +144,19 @@ def build_profile(
     pmc = analytics.performance_management(daily_load)
     acwr = analytics.acwr_series(daily_load)
     ef_trend = analytics.linear_trend(analytics.efficiency_factor(runs))
+    intensity = physiology.training_intensity_distribution(
+        conn, runs, hr_max_value, hr_rest_value
+    )
+    polarization = (
+        physiology.polarization_index(
+            intensity.easy_pct, intensity.moderate_pct, intensity.hard_pct
+        )
+        if intensity
+        else None
+    )
+    # Match the report/limiter's 1-decimal rounding so the same index reads
+    # identically across report, plan prompt, and watch guidance.
+    polarization = round(polarization, 1) if polarization is not None else None
     best = {
         effort.label: min(s for _, s in effort.progression)
         for effort in analytics.best_effort_progressions(conn, runs)
@@ -185,4 +201,6 @@ def build_profile(
         vdot=round(vdot, 1) if vdot is not None else None,
         zones=zones,
         advanced=build_advanced_fitness(conn, runs),
+        intensity=intensity,
+        polarization_index=polarization,
     )

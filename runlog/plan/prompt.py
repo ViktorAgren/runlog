@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from runlog.analyze.physiology import IntensityDistribution
     from runlog.plan.profile import AdvancedFitness, AthleteProfile, PlanRequest
     from runlog.plan.progress import ProgressReport, WorkoutDetail
 
@@ -49,6 +50,11 @@ COACH_SYSTEM = (
     "plan's focus: weight the quality sessions and each week's focus toward that "
     "limiter's prescription, while keeping the block safe and progressive. If no "
     "clear limiter is flagged, keep the plan balanced across axes. "
+    "(10) The athlete data includes their recent TRAINING-INTENSITY MIX (easy/"
+    "moderate/hard % and polarization index). Use it to set the block's intensity "
+    "balance: if easy time is well below ~80%, protect easy volume and keep hard "
+    "days genuinely hard; if already well distributed, maintain it. The PRIMARY "
+    "LIMITER's structure axis flags when this mix is skewed enough to be the focus. "
     "Explain your reasoning in each week's notes and the summary. "
     "Fill every field of the required structured format."
 )
@@ -121,6 +127,17 @@ def _zones_block(profile: AthleteProfile) -> str:
     return "\n".join(rows)
 
 
+def _intensity_line(
+    intensity: IntensityDistribution, polarization: float | None
+) -> str:
+    pi = "n/a" if polarization is None else str(polarization)
+    return (
+        f"- Training-intensity mix: easy {intensity.easy_pct}%, "
+        f"moderate {intensity.moderate_pct}%, hard {intensity.hard_pct}% "
+        f"(polarization index {pi})"
+    )
+
+
 def build_user_message(
     profile: AthleteProfile, request: PlanRequest, limiter_note: str | None = None
 ) -> str:
@@ -167,6 +184,11 @@ def build_user_message(
             f"- Efficiency trend: {profile.efficiency_trend_per_month} per month",
             f"- VO2max {profile.vo2max}, resting HR {profile.resting_hr}",
             *_advanced_lines(profile.advanced),
+            *(
+                [_intensity_line(profile.intensity, profile.polarization_index)]
+                if profile.intensity
+                else []
+            ),
             *(["", limiter_note] if limiter_note else []),
             "",
             _zones_block(profile),
