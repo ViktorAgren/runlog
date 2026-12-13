@@ -31,11 +31,23 @@ from runlog.sources.strava.client import StravaClient
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Sequence
     from datetime import datetime
 
     from runlog.config import Paths, StravaCredentials
     from runlog.sources.fit import FitActivity
     from runlog.sources.gpx import GpxTrack
+
+
+def stream_is_indoor(stream: Sequence[StreamPoint]) -> bool:
+    """True when a non-empty stream carries no GPS fix (a treadmill run).
+
+    Treadmill runs (e.g. Runna uploads Strava stores as FIT) record
+    distance/HR/cadence but never coordinates, so a stream that has points yet
+    every ``lat``/``lng`` is ``None`` marks indoor running. An empty stream is no
+    evidence either way and returns ``False``.
+    """
+    return bool(stream) and all(p.lat is None and p.lng is None for p in stream)
 
 
 def _pace_s_per_km(time_s: int | None, distance_m: float | None) -> float | None:
@@ -138,10 +150,14 @@ def import_bulk_archive(conn: sqlite3.Connection, paths: Paths, zip_path: Path) 
         for row in rows:
             track = _load_track(archive_zip, row)
             fit_track = _load_fit(archive_zip, row) if track is None else None
+            stream = track.points if track else fit_track.stream if fit_track else ()
             record = ActivityRecord(
-                activity=_merge_activity(row, track, str(raw_path)),
+                activity=dataclasses.replace(
+                    _merge_activity(row, track, str(raw_path)),
+                    is_indoor=stream_is_indoor(stream),
+                ),
                 laps=fit_track.laps if fit_track else (),
-                stream=track.points if track else fit_track.stream if fit_track else (),
+                stream=stream,
             )
             store.store_record(conn, record)
             stored += 1
@@ -192,6 +208,8 @@ def _ingest_api_activity(
         )
         stream = fetch.parse_streams(streams_json)
     activity = dataclasses.replace(fetch.parse_activity(detail), raw_path=str(raw_path))
+    if stream:
+        activity = dataclasses.replace(activity, is_indoor=stream_is_indoor(stream))
     store.store_record(
         conn,
         ActivityRecord(activity=activity, laps=fetch.parse_laps(detail), stream=stream),
