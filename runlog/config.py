@@ -121,6 +121,7 @@ class AthleteConfig:
     birth_date: date | None = None
     hr_max: float | None = None
     hr_rest: float | None = None
+    analysis_since: date | None = None
 
     def demographics(self) -> Athlete | None:
         """The energy model needs all three demographics, or it is skipped."""
@@ -202,6 +203,7 @@ def load_athlete_config(paths: Paths | None = None) -> AthleteConfig:
         birth_date=_as_date(_pick(toml, "birth_date", "RUNLOG_ATHLETE_BIRTH_DATE")),
         hr_max=_as_float(_pick(toml, "hr_max", "RUNLOG_HR_MAX")),
         hr_rest=_as_float(_pick(toml, "hr_rest", "RUNLOG_HR_REST")),
+        analysis_since=_as_date(_pick(toml, "analysis_since", "RUNLOG_ANALYSIS_SINCE")),
     )
 
 

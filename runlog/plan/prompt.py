@@ -51,11 +51,15 @@ COACH_SYSTEM = (
     "limiter's prescription, while keeping the block safe and progressive. If no "
     "clear limiter is flagged, keep the plan balanced across axes. "
     "(10) The athlete data includes their recent TRAINING-INTENSITY MIX (easy/"
-    "moderate/hard % and polarization index). Use it to set the block's intensity "
-    "balance: if easy time is well below ~80%, protect easy volume and keep hard "
-    "days genuinely hard; if already well distributed, maintain it. The PRIMARY "
-    "LIMITER's structure axis flags when this mix is skewed enough to be the focus. "
-    "Explain your reasoning in each week's notes and the summary. "
+    "moderate/hard % and polarization index), measured over the recent window named "
+    "in the line, so it reflects current training, not the whole history. Use it to "
+    "set the block's intensity balance: if easy time is well below ~80%, protect "
+    "easy volume and keep hard days genuinely hard; if already well distributed, "
+    "maintain it. HR-zone classification over-counts 'moderate' for a high-HR "
+    "runner, so when a by-pace split is also shown, weigh it alongside the HR split "
+    "rather than reading a high HR-moderate share as grey-zone drift on its own. The "
+    "PRIMARY LIMITER's structure axis flags when this mix is skewed enough to be the "
+    "focus. Explain your reasoning in each week's notes and the summary. "
     "Fill every field of the required structured format."
 )
 
@@ -128,14 +132,24 @@ def _zones_block(profile: AthleteProfile) -> str:
 
 
 def _intensity_line(
-    intensity: IntensityDistribution, polarization: float | None
+    intensity: IntensityDistribution,
+    polarization: float | None,
+    by_pace: IntensityDistribution | None,
+    window_days: int | None,
 ) -> str:
     pi = "n/a" if polarization is None else str(polarization)
-    return (
-        f"- Training-intensity mix: easy {intensity.easy_pct}%, "
+    window = f"last {round(window_days / 7)} weeks" if window_days else "recent"
+    line = (
+        f"- Training-intensity mix ({window}): by HR easy {intensity.easy_pct}%, "
         f"moderate {intensity.moderate_pct}%, hard {intensity.hard_pct}% "
         f"(polarization index {pi})"
     )
+    if by_pace is not None:
+        line += (
+            f"; by pace easy {by_pace.easy_pct}%, "
+            f"moderate {by_pace.moderate_pct}%, hard {by_pace.hard_pct}%"
+        )
+    return line
 
 
 def build_user_message(
@@ -185,7 +199,14 @@ def build_user_message(
             f"- VO2max {profile.vo2max}, resting HR {profile.resting_hr}",
             *_advanced_lines(profile.advanced),
             *(
-                [_intensity_line(profile.intensity, profile.polarization_index)]
+                [
+                    _intensity_line(
+                        profile.intensity,
+                        profile.polarization_index,
+                        profile.intensity_by_pace,
+                        profile.intensity_window_days,
+                    )
+                ]
                 if profile.intensity
                 else []
             ),

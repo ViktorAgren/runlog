@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Literal
 
 from runlog.analyze import analytics, cs, durability, metrics, physiology, race
 from runlog.analyze.load import monotony_series
-from runlog.plan.profile import build_profile
+from runlog.plan.profile import CHARACTER_DAYS, build_profile, character_window_start
 
 if TYPE_CHECKING:
     import sqlite3
@@ -336,11 +336,15 @@ def build_limiters(
     hr_rest: float | None = None,
     sex: Sex | None = None,
     today: date | None = None,
+    since: date | None = None,
+    character_days: int = CHARACTER_DAYS,
 ) -> LimiterCard:
     """Load the signals and diagnose the runner's limiter (imperative shell)."""
     today = today or date.today()
-    profile = build_profile(conn, hr_max, hr_rest, sex, today)
-    runs = metrics.canonical_run_activities(conn)
+    profile = build_profile(
+        conn, hr_max, hr_rest, sex, today, since=since, character_days=character_days
+    )
+    runs = metrics.canonical_run_activities(conn, since=since)
     advanced = profile.advanced
     cs_model = advanced.critical_speed if advanced else None
     efforts = tuple(
@@ -360,8 +364,11 @@ def build_limiters(
 
     hr_max_value = profile.hr_max or 0.0
     hr_rest_value = profile.hr_rest or 0.0
+    character = metrics.canonical_run_activities(
+        conn, since=character_window_start(today, character_days, since)
+    )
     dist = physiology.training_intensity_distribution(
-        conn, runs, hr_max_value, hr_rest_value
+        conn, character, hr_max_value, hr_rest_value
     )
     pol = (
         physiology.polarization_index(dist.easy_pct, dist.moderate_pct, dist.hard_pct)

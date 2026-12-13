@@ -27,9 +27,10 @@ def _add_run(
     pace: float = 300.0,
     avg_hr: float = 150.0,
 ) -> None:
-    # A cumulative distance/time stream so best-effort extraction has data.
+    # A cumulative distance/time stream (3 m/s) so best-effort extraction and the
+    # pace-based intensity split both have data.
     stream = tuple(
-        StreamPoint(offset_s=i, distance_m=float(i) * 3.0, hr=avg_hr)
+        StreamPoint(offset_s=i, distance_m=float(i) * 3.0, hr=avg_hr, velocity_mps=3.0)
         for i in range(0, 400)
     )
     store.store_record(
@@ -87,13 +88,47 @@ def test_build_profile_includes_intensity_distribution(
     _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC), avg_hr=120.0)
     _add_run(conn, datetime(2026, 6, 8, 7, tzinfo=UTC), avg_hr=120.0)
 
-    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0)
+    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0, today=date(2026, 6, 9))
 
     assert profile.intensity is not None
     d = profile.intensity
     # Wiring check: the split is plumbed through and internally consistent; the
     # exact zone math is covered by test_physiology.
     assert round(d.easy_pct + d.moderate_pct + d.hard_pct) == 100
+
+
+def test_build_profile_intensity_uses_recent_window_only(
+    conn: sqlite3.Connection,
+) -> None:
+    # An old easy run (before the window) and a recent hard one. Intensity is the
+    # recent-window character, so it must reflect only the hard run; both runs
+    # still count toward the all-history anchors.
+    _add_run(conn, datetime(2026, 1, 1, 7, tzinfo=UTC), avg_hr=120.0)
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC), avg_hr=180.0)
+
+    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0, today=date(2026, 6, 9))
+
+    assert profile.run_count == 2
+    assert profile.intensity is not None
+    assert profile.intensity.hard_pct > profile.intensity.easy_pct
+
+
+def test_build_profile_since_scopes_anchors(conn: sqlite3.Connection) -> None:
+    _add_run(conn, datetime(2026, 1, 1, 7, tzinfo=UTC))
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC))
+
+    profile = build_profile(conn, today=date(2026, 6, 9), since=date(2026, 5, 1))
+
+    assert profile.run_count == 1  # the January run is before the horizon
+
+
+def test_build_profile_includes_pace_intensity(conn: sqlite3.Connection) -> None:
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC), avg_hr=120.0)
+
+    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0, today=date(2026, 6, 2))
+
+    assert profile.intensity_by_pace is not None
+    assert profile.intensity_window_days == 56
 
 
 def test_build_profile_intensity_none_without_hr(conn: sqlite3.Connection) -> None:
@@ -116,7 +151,7 @@ def test_build_profile_intensity_none_without_hr(conn: sqlite3.Connection) -> No
         ),
     )
 
-    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0)
+    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0, today=date(2026, 6, 2))
 
     assert profile.intensity is None
     assert profile.polarization_index is None
