@@ -121,6 +121,16 @@ _ACTIVITY_COLUMNS: tuple[str, ...] = (
     "quality_flags",
 )
 _ACTIVITY_KEY = ("source", "source_id")
+# Run dynamics that apple_ingest.attach_run_dynamics fills on runs of any source.
+# Strava never reports them, so a refetch's NULL means "not reported": keep the
+# backfilled value rather than erase it until the next Apple import.
+_BACKFILLED_COLUMNS = (
+    "avg_power_w",
+    "avg_stride_length_m",
+    "avg_vertical_oscillation_cm",
+    "avg_ground_contact_ms",
+    "avg_running_speed_mps",
+)
 
 
 def _activity_params(activity: Activity) -> dict[str, object]:
@@ -135,7 +145,13 @@ def _upsert_activity(conn: sqlite3.Connection, activity: Activity) -> ActivityId
     columns = ", ".join(_ACTIVITY_COLUMNS)
     placeholders = ", ".join(f":{c}" for c in _ACTIVITY_COLUMNS)
     updates = ", ".join(
-        f"{c} = excluded.{c}" for c in _ACTIVITY_COLUMNS if c not in _ACTIVITY_KEY
+        (
+            f"{c} = COALESCE(excluded.{c}, activities.{c})"
+            if c in _BACKFILLED_COLUMNS
+            else f"{c} = excluded.{c}"
+        )
+        for c in _ACTIVITY_COLUMNS
+        if c not in _ACTIVITY_KEY
     )
     cur = conn.execute(
         f"INSERT INTO activities ({columns}) VALUES ({placeholders}) "
