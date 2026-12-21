@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from datetime import UTC, date, datetime
 
@@ -601,6 +602,25 @@ def test_grade_adjusted_pace_uses_grade_adjusted_distance() -> None:
     points = metrics.grade_adjusted_pace_points(runs)
     assert [(p.pace_s_per_km, p.distance_km, p.avg_hr) for p in points] == [
         (300.0, 5.0, 150.0)
+    ]
+
+
+def test_grade_adjusted_pace_uses_belt_distance_for_treadmill_runs() -> None:
+    treadmill = dataclasses.replace(
+        _run(
+            datetime(2026, 12, 1, tzinfo=UTC),
+            moving_s=1800.0,
+            distance_m=6000.0,
+            avg_hr=140.0,
+        ),
+        is_indoor=True,
+    )
+    outdoor = _run(datetime(2026, 12, 2, tzinfo=UTC), moving_s=1800.0)
+
+    points = metrics.grade_adjusted_pace_points([treadmill, outdoor])
+
+    assert [(p.pace_s_per_km, p.distance_km, p.avg_hr) for p in points] == [
+        (300.0, 6.0, 140.0)
     ]
 
 

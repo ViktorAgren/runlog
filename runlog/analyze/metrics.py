@@ -474,6 +474,8 @@ def grade_adjusted_pace_points(runs: Sequence[Run]) -> list[PacePoint]:
     points: list[PacePoint] = []
     for run in runs:
         gad_m = run.grade_adj_distance_m
+        if gad_m is None and run.is_indoor:
+            gad_m = run.distance_m  # a belt has no grade to adjust for
         if run.moving_s is None or gad_m is None or gad_m <= 0:
             continue
         pace = run.moving_s / (gad_m / 1000)

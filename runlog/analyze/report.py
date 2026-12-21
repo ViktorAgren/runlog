@@ -308,7 +308,8 @@ _FIGURES: dict[str, tuple[str, str]] = {
     ),
     "grade_adjusted_pace": (
         "Grade-adjusted pace",
-        "Pace corrected for elevation (Strava GAP).",
+        "Pace corrected for elevation (Strava GAP). Treadmill runs show belt pace, "
+        "as a belt has no grade.",
     ),
     "best_effort_pace": (
         "Fastest pace by distance",
