@@ -6,10 +6,16 @@ import gzip
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from runlog.config import resolve_paths
 from runlog.db import store
 from runlog.domain import StreamPoint
-from runlog.ingest.strava_ingest import import_bulk_archive, stream_is_indoor
+from runlog.ingest.strava_ingest import (
+    import_bulk_archive,
+    stream_cadence_spm,
+    stream_is_indoor,
+)
 from runlog.sources.strava.test_bulk import _CSV
 from runlog.sources.test_fit import _SAMPLE
 from runlog.sources.test_gpx import _GPX
@@ -29,6 +35,35 @@ def test_stream_is_indoor_false_with_a_gps_fix() -> None:
 
 def test_stream_is_indoor_false_for_empty_stream() -> None:
     assert stream_is_indoor([]) is False
+
+
+def _cadence(*samples: tuple[int, float | None]) -> list[StreamPoint]:
+    return [StreamPoint(offset_s=t, cadence=c) for t, c in samples]
+
+
+@pytest.mark.parametrize(
+    ("stream", "expected"),
+    [
+        (_cadence((0, 160.0), (2, 0.0), (3, 170.0), (5, 170.0)), 165.0),
+        (_cadence((0, 160.0), (10, 170.0), (12, 170.0)), 161.7),
+        (_cadence((0, 160.0), (11, 170.0), (13, 170.0)), 170.0),
+        (_cadence((0, 160.0)), None),
+        (_cadence((0, None), (2, 0.0), (4, None)), None),
+        ([], None),
+    ],
+    ids=[
+        "skips-standing",
+        "keeps-10s-gap",
+        "drops-pause",
+        "single-point",
+        "no-cadence",
+        "empty",
+    ],
+)
+def test_stream_cadence_spm_time_weights_stepping_samples(
+    stream: list[StreamPoint], expected: float | None
+) -> None:
+    assert stream_cadence_spm(stream) == expected
 
 
 # An indoor run whose only track is FIT (no GPS): the per-second stream and the
@@ -121,3 +156,20 @@ def test_import_bulk_archive_parses_fit_track(tmp_path: Path) -> None:
     # The FIT track supplies the per-second stream and the workout laps that the
     # CSV summary alone cannot carry.
     assert (stored, counts["stream_points"], counts["laps"]) == (1, 283, 2)
+
+
+def test_import_bulk_archive_takes_cadence_from_fit_stream_without_steps(
+    tmp_path: Path,
+) -> None:
+    zip_path = tmp_path / "export.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr("activities.csv", _FIT_CSV.replace('"1740"', '""'))
+        archive.writestr("activities/125.fit.gz", gzip.compress(_SAMPLE.read_bytes()))
+    paths = resolve_paths(tmp_path / "data")
+    conn = store.connect(paths.db_path)
+    store.init_db(conn)
+
+    import_bulk_archive(conn, paths, zip_path)
+
+    cadence = [row["avg_cadence"] for row in conn.execute("SELECT * FROM activities")]
+    assert cadence == [160.4]

@@ -26,36 +26,39 @@ logger = logging.getLogger(__name__)
 # Runna. Indoor clusters override this to prefer Runna's manual treadmill distance.
 _SOURCE_PRIORITY: dict[str, int] = {"strava": 0, "apple_health": 1, "runna": 2}
 
-# Running-dynamics fields that exist only on the Apple side of a linked pair.
-_APPLE_DYNAMICS = (
+# Fields a canonical row takes from its dropped twins when it lacks them. Running
+# dynamics exist only on the Apple side; cadence is often on one twin only (a
+# Runna treadmill run carries none while its Apple twin counted the steps).
+_TWIN_FIELDS = (
     "avg_power_w",
     "avg_stride_length_m",
     "avg_vertical_oscillation_cm",
     "avg_ground_contact_ms",
+    "avg_cadence",
 )
 
 
 def coalesce(row: sqlite3.Row, twin: dict[str, float], field: str) -> float | None:
-    """Row's own value for ``field``, else the linked Apple twin's."""
+    """Row's own value for ``field``, else the one inherited from its twins."""
     value: float | None = row[field]
     return value if value is not None else twin.get(field)
 
 
-def _apple_dynamics(
-    conn: sqlite3.Connection, apple_ids: set[int]
+def _twin_values(
+    conn: sqlite3.Connection, ids: set[int]
 ) -> dict[int, dict[str, float]]:
-    """Map each linked Apple activity id to its non-null running-dynamics values."""
-    if not apple_ids:
+    """Map each clustered activity id to its non-null inheritable field values."""
+    if not ids:
         return {}
-    placeholders = queries.in_placeholders(len(apple_ids))
-    fields = ", ".join(_APPLE_DYNAMICS)
+    placeholders = queries.in_placeholders(len(ids))
+    fields = ", ".join(_TWIN_FIELDS)
     return {
         int(row["id"]): {
-            field: row[field] for field in _APPLE_DYNAMICS if row[field] is not None
+            field: row[field] for field in _TWIN_FIELDS if row[field] is not None
         }
         for row in conn.execute(
             f"SELECT id, {fields} FROM activities WHERE id IN ({placeholders})",
-            tuple(apple_ids),
+            tuple(ids),
         )
     }
 
@@ -66,7 +69,8 @@ def dedup_clusters(
     """Cluster the same physical run across sources and pick one canonical row.
 
     Returns the ids to drop (every non-canonical cluster member) and, per kept
-    canonical id, the running-dynamics values inherited from its dropped twins.
+    canonical id, the running-dynamics and cadence values inherited from its
+    dropped twins.
     """
     edges = [
         (int(row["strava_activity_id"]), int(row["apple_activity_id"]))
@@ -93,7 +97,7 @@ def dedup_clusters(
             tuple(nodes),
         )
     }
-    dynamics = _apple_dynamics(conn, nodes)
+    inheritable = _twin_values(conn, nodes)
     superseded: set[int] = set()
     inherited: dict[int, dict[str, float]] = {}
     for cluster in clusters:
@@ -102,7 +106,7 @@ def dedup_clusters(
         superseded.update(twins)
         merged: dict[str, float] = {}
         for twin in twins:
-            for field, value in dynamics.get(twin, {}).items():
+            for field, value in inheritable.get(twin, {}).items():
                 merged.setdefault(field, value)
         if merged:
             inherited[canonical] = merged

@@ -14,6 +14,7 @@ share the idempotent store, so a re-sync overwrites rather than duplicates.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import zipfile
 from datetime import UTC
@@ -48,6 +49,22 @@ def stream_is_indoor(stream: Sequence[StreamPoint]) -> bool:
     evidence either way and returns ``False``.
     """
     return bool(stream) and all(p.lat is None and p.lng is None for p in stream)
+
+
+# Longer gaps between samples are pauses, not running.
+_MAX_CADENCE_GAP_S = 10
+
+
+def stream_cadence_spm(stream: Sequence[StreamPoint]) -> float | None:
+    """Time-weighted mean cadence (steps/min) over the stream's stepping samples."""
+    weighted = 0.0
+    seconds = 0
+    for point, following in itertools.pairwise(stream):
+        gap = following.offset_s - point.offset_s
+        if point.cadence and 0 < gap <= _MAX_CADENCE_GAP_S:
+            weighted += point.cadence * gap
+            seconds += gap
+    return round(weighted / seconds, 1) if seconds else None
 
 
 def _pace_s_per_km(time_s: int | None, distance_m: float | None) -> float | None:
@@ -151,10 +168,15 @@ def import_bulk_archive(conn: sqlite3.Connection, paths: Paths, zip_path: Path) 
             track = _load_track(archive_zip, row)
             fit_track = _load_fit(archive_zip, row) if track is None else None
             stream = track.points if track else fit_track.stream if fit_track else ()
+            activity = _merge_activity(row, track, str(raw_path))
+            cadence = activity.avg_cadence
+            if cadence is None and fit_track is not None:
+                # Only FIT: its cadence is normalized to steps/min, while GPX
+                # ``cad`` is stored as exported.
+                cadence = stream_cadence_spm(fit_track.stream)
             record = ActivityRecord(
                 activity=dataclasses.replace(
-                    _merge_activity(row, track, str(raw_path)),
-                    is_indoor=stream_is_indoor(stream),
+                    activity, is_indoor=stream_is_indoor(stream), avg_cadence=cadence
                 ),
                 laps=fit_track.laps if fit_track else (),
                 stream=stream,

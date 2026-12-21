@@ -218,6 +218,31 @@ def test_canonical_inherits_dynamics_from_dropped_apple_twin(
     )
 
 
+def test_canonical_inherits_cadence_from_twin(conn: sqlite3.Connection) -> None:
+    # A Runna treadmill run keeps its cluster but carries no cadence; the Apple
+    # twin counted the steps.
+    when = datetime(2026, 10, 12, 15, tzinfo=UTC)
+    runna = _add_run(conn, when, source="runna", is_indoor=True)
+    apple = store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="apple_health",
+                source_id=SourceId("apple:cadence"),
+                sport_type="Running",
+                start_time_utc=when,
+                distance_m=5000.0,
+                moving_s=1500,
+                avg_cadence=162.4,
+            ),
+        ),
+    )
+    store.insert_runna_link(conn, runna, apple, 1.0)
+
+    run = metrics.canonical_run_activities(conn)[0]
+    assert (run.source, run.avg_cadence) == ("runna", 162.4)
+
+
 def test_weekly_volume_gap_fills_and_rolls(conn: sqlite3.Connection) -> None:
     # Week A: 5km. Skip a week (gap). Week C: 10km. Rolling mean spans 4 weeks.
     _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC), distance_m=5000.0)
