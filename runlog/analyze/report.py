@@ -356,17 +356,28 @@ _FIGURES: dict[str, tuple[str, str]] = {
     "cadence": ("Cadence over time", "Mean step rate per run with a rolling mean."),
     "running_power": (
         "Running power",
-        "Mean mechanical power per run (device estimate).",
+        "Mean mechanical power per run (device estimate). Outdoor runs only: "
+        "treadmill workouts carry no power data.",
     ),
-    "stride_length": ("Stride length", "Mean stride length per run."),
+    "stride_length": (
+        "Stride length",
+        "Mean stride length per run. Outdoor runs only: treadmill workouts carry "
+        "no stride data.",
+    ),
     "vertical_oscillation": (
         "Vertical oscillation",
-        "Mean vertical oscillation per run.",
+        "Mean vertical oscillation per run. Outdoor runs only: treadmill workouts "
+        "carry no oscillation data.",
     ),
-    "ground_contact": ("Ground-contact time", "Mean ground-contact time per run."),
+    "ground_contact": (
+        "Ground-contact time",
+        "Mean ground-contact time per run. Outdoor runs only: treadmill workouts "
+        "carry no ground-contact data.",
+    ),
     "running_economy": (
         "Running economy",
-        "Speed per unit mechanical power (m/s per watt).",
+        "Speed per unit mechanical power (m/s per watt). Outdoor runs only: "
+        "treadmill workouts carry no power data.",
     ),
     # Fitness & form
     "pmc_fitness_form": (
