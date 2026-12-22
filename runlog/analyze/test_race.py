@@ -24,11 +24,23 @@ def test_vdot_series_tracks_each_window() -> None:
     models = [
         (
             date(2026, 6, 1),
-            cs.fit_cs([cs.CsPoint(1000.0, 200.0), cs.CsPoint(5000.0, 1200.0)]),
+            cs.fit_cs(
+                [
+                    cs.CsPoint(1000.0, 200.0),
+                    cs.CsPoint(2000.0, 450.0),
+                    cs.CsPoint(5000.0, 1200.0),
+                ]
+            ),
         ),
         (
             date(2026, 7, 1),
-            cs.fit_cs([cs.CsPoint(1000.0, 190.0), cs.CsPoint(5000.0, 1150.0)]),
+            cs.fit_cs(
+                [
+                    cs.CsPoint(1000.0, 190.0),
+                    cs.CsPoint(2000.0, 430.0),
+                    cs.CsPoint(5000.0, 1150.0),
+                ]
+            ),
         ),
     ]
     series = race.vdot_series([(day, m) for day, m in models if m is not None])
@@ -48,7 +60,7 @@ def test_fatigue_exponent_none_single_distance() -> None:
 
 
 def test_predict_ensemble_combines_models() -> None:
-    efforts = [(1000.0, 200.0), (5000.0, 1200.0)]
+    efforts = [(1000.0, 200.0), (2000.0, 450.0), (5000.0, 1200.0)]
     model = cs.fit_cs([cs.CsPoint(distance_m=d, seconds=t) for d, t in efforts])
     prediction = race.predict(efforts, 10000.0, model)
     assert prediction is not None

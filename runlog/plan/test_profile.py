@@ -27,10 +27,11 @@ def _add_run(
     pace: float = 300.0,
     avg_hr: float = 150.0,
 ) -> None:
-    # A cumulative distance/time stream so best-effort extraction has data.
+    # A cumulative distance/time stream so best-effort extraction has data; it
+    # must span >=2 km so the critical-speed fit gets its 400 m/1 k/2 k anchors.
     stream = tuple(
         StreamPoint(offset_s=i, distance_m=float(i) * 3.0, hr=avg_hr)
-        for i in range(0, 400)
+        for i in range(0, 700)
     )
     store.store_record(
         conn,
