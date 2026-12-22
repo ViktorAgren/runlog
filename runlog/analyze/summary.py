@@ -67,14 +67,16 @@ def abstract(
         last = pmc[-1]
         state = (
             "a freshened, race-ready state"
-            if last.form > 5
+            if last.next_form > 5
             else (
-                "accumulated fatigue" if last.form < -10 else "a balanced training load"
+                "accumulated fatigue"
+                if last.next_form < -10
+                else "a balanced training load"
             )
         )
         parts.append(
             f"Current fitness (CTL) is {last.fitness:.0f} against a form (TSB) of "
-            f"{last.form:+.0f}, indicating {state}."
+            f"{last.next_form:+.0f}, indicating {state}."
         )
     if table and table.findings and table.findings[0].significant:
         top = table.findings[0]
@@ -141,12 +143,12 @@ def training_status(
         last = pmc[-1]
         state = (
             "freshened and race-ready"
-            if last.form > 5
-            else "carrying fatigue" if last.form < -10 else "in balance"
+            if last.next_form > 5
+            else "carrying fatigue" if last.next_form < -10 else "in balance"
         )
         parts.append(
             f"Fitness (CTL) is {last.fitness:.0f} and {_ctl_direction(pmc)}, with form "
-            f"(TSB) {last.form:+.0f} — {state}."
+            f"(TSB) {last.next_form:+.0f} — {state}."
         )
     if acwr:
         value = acwr[-1][1]
@@ -372,7 +374,7 @@ def analytics_section(
         lines += [
             f"Fitness (CTL)  {last.fitness:.1f}",
             f"Fatigue (ATL)  {last.fatigue:.1f}",
-            f"Form (TSB)     {last.form:+.1f}",
+            f"Form (TSB)     {last.next_form:+.1f}",
         ]
     if acwr:
         lines.append(f"ACWR           {acwr[-1][1]}  (sweet spot 0.8-1.3)")

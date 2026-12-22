@@ -42,7 +42,7 @@ def test_abstract_is_prose_with_period_fitness_and_top_finding() -> None:
     table = SignificanceTable(findings=(finding,), n_tests=28, alpha=0.05)
     text = summary.abstract(_overall(), pmc, table)
     assert "162 runs covered 1041 km" in text
-    assert "fitness (CTL) is 71" in text
+    assert "fitness (CTL) is 71 against a form (TSB) of +1" in text
     assert "aerobic efficiency trend" in text
     assert "28 trend tests" in text
     assert "<pre" not in text and "=" * 10 not in text  # prose, not ASCII dump

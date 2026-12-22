@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from runlog.analyze.forecast import format_race_time
@@ -59,6 +60,15 @@ def render_today(card: TodayCard) -> str:
     if card.acwr is not None:
         parts.append(f"ACWR {card.acwr:.2f}")
     lines.append(_row("Yesterday", " · ".join(parts) if parts else "—"))
+    through = card.load_through
+    if through is not None and through < card.day - timedelta(days=1):
+        lines.append(
+            _row(
+                "Data",
+                f"ends {through:%a %-d %b}: later days are unknown, "
+                "import a newer export",
+            )
+        )
 
     if card.session is not None:
         lines.append(_row("Plan", f"{card.session.kind} — {card.session.description}"))

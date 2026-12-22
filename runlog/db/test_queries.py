@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -12,6 +12,7 @@ from runlog.domain import (
     Activity,
     ActivityId,
     ActivityRecord,
+    HealthMetric,
     Lap,
     SourceId,
     StreamPoint,
@@ -216,3 +217,18 @@ def test_scalar_store_is_upsert() -> None:
     queries.upsert_scalar(conn, "vo2max", 61.6, "ml/kg/min", "t")
     queries.upsert_scalar(conn, "vo2max", 62.0, "ml/kg/min", "later")
     assert queries.all_scalars(conn) == [("vo2max", 62.0, "ml/kg/min")]
+
+
+def test_health_data_through_leaves_out_the_day_of_the_export() -> None:
+    conn = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(conn)
+    assert queries.health_data_through(conn) is None
+    store.insert_health_metrics(
+        conn,
+        [
+            HealthMetric("resting_hr", datetime(2026, 7, 9, 6, tzinfo=UTC), 53.0),
+            HealthMetric("resting_hr", datetime(2026, 7, 10, 6, tzinfo=UTC), 54.0),
+        ],
+    )
+    # The morning reading on the 10th does not prove the day had no run.
+    assert queries.health_data_through(conn) == date(2026, 7, 9)

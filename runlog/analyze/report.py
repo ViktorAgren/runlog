@@ -782,8 +782,9 @@ def _run(
     analytics_dir = out_dir / "analytics"
     analytics_dir.mkdir(parents=True, exist_ok=True)
     daily = analytics.daily_trimp(runs, hr_max_value, hr_rest_value, sex)
-    pmc = analytics.performance_management(daily)
-    acwr = analytics.acwr_series(daily)
+    known = queries.health_data_through(conn)
+    pmc = analytics.performance_management(daily, known)
+    acwr = analytics.acwr_series(daily, known)
     efficiency = analytics.efficiency_factor(runs)
     ef_trend = analytics.linear_trend(efficiency)
     ef_test = stats.trend_test(efficiency)
@@ -1445,8 +1446,8 @@ def _build_kpis(
             Kpi(
                 "Fitness (CTL)",
                 f"{last.fitness:.0f}",
-                context=f"form {last.form:+.0f} TSB",
-                tone=report_model.form_tone(last.form),
+                context=f"form {last.next_form:+.0f} TSB",
+                tone=report_model.form_tone(last.next_form),
                 delta=ctl_text,
                 delta_dir=ctl_dir,
             )

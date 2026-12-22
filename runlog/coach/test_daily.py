@@ -225,6 +225,33 @@ def test_build_last_pairs_run_date_with_plan(conn: sqlite3.Connection) -> None:
     assert card.comparison.session.day == date(2026, 7, 17)
 
 
+def _resting_hr(day: date) -> HealthMetric:
+    return HealthMetric(
+        "resting_hr", datetime(day.year, day.month, day.day, 6, tzinfo=UTC), 53.0
+    )
+
+
+def test_build_today_counts_a_known_rest_day_toward_form(
+    conn: sqlite3.Connection,
+) -> None:
+    _add_run(conn, datetime(2026, 7, 10, 7, tzinfo=UTC), 4.0, 150.0)
+    unknown = daily.build_today(conn, None, date(2026, 7, 12), hr_max=193.0)
+    store.insert_health_metrics(
+        conn, [_resting_hr(date(2026, 7, 10)), _resting_hr(date(2026, 7, 12))]
+    )
+    rested = daily.build_today(conn, None, date(2026, 7, 12), hr_max=193.0)
+
+    # Without health data past it, a day with no run may just not be imported.
+    assert (unknown.load_through, rested.load_through) == (
+        date(2026, 7, 10),
+        date(2026, 7, 11),
+    )
+    # After one run form is load x (1/42 - 1/7); a rest day scales the two terms by
+    # 41/42 and 6/7, which leaves 5/6 of it.
+    assert unknown.tsb is not None
+    assert rested.tsb == pytest.approx(unknown.tsb * 5 / 6, abs=0.1)
+
+
 def test_build_today_forecast_and_health(conn: sqlite3.Connection) -> None:
     # A short block of runs plus resting-HR data -> a populated card with a
     # race forecast (from the plan's race row) and a resolved TSB.

@@ -185,12 +185,16 @@ def daily_trimp(
     return sorted(totals.items())
 
 
-def fill_daily(daily: Sequence[tuple[date, float]]) -> list[tuple[date, float]]:
-    """Expand a sparse daily series to every calendar day (0 on rest days)."""
+def fill_daily(
+    daily: Sequence[tuple[date, float]], through: date | None = None
+) -> list[tuple[date, float]]:
+    """Every calendar day of a sparse series (0 on rest days), on to ``through``."""
     if not daily:
         return []
     lookup = dict(daily)
     day, last = daily[0][0], daily[-1][0]
+    if through is not None:
+        last = max(last, through)
     filled: list[tuple[date, float]] = []
     while day <= last:
         filled.append((day, lookup.get(day, 0.0)))
@@ -205,14 +209,24 @@ class PmcPoint:
     fatigue: float  # ATL
     form: float  # TSB = yesterday's (CTL - ATL)
 
+    @property
+    def next_form(self) -> float:
+        """The form the next run starts from, once this day's load is in."""
+        return self.fitness - self.fatigue
+
 
 def performance_management(
-    daily: Sequence[tuple[date, float]],
+    daily: Sequence[tuple[date, float]], through: date | None = None
 ) -> list[PmcPoint]:
-    """Fitness/Fatigue/Form via exponentially weighted TRIMP (the PMC)."""
+    """Fitness/Fatigue/Form via exponentially weighted TRIMP (the PMC).
+
+    Ends on the last loaded day unless ``through`` is later. Pass the last day known
+    to be complete: rest days since the last run lower fatigue, so the last run's
+    own point is not how the athlete stands now.
+    """
     ctl = atl = 0.0
     points: list[PmcPoint] = []
-    for day, load in fill_daily(daily):
+    for day, load in fill_daily(daily, through):
         form = ctl - atl  # form reflects balance *before* today's load
         ctl += (load - ctl) / _CTL_DAYS
         atl += (load - atl) / _ATL_DAYS
@@ -221,7 +235,7 @@ def performance_management(
 
 
 def acwr_series(
-    daily: Sequence[tuple[date, float]],
+    daily: Sequence[tuple[date, float]], through: date | None = None
 ) -> list[tuple[date, float]]:
     """Acute:chronic workload ratio (7-day vs 28-day mean daily TRIMP).
 
@@ -229,7 +243,7 @@ def acwr_series(
     sparse ramp-up from rest divides by a near-zero chronic load and produces
     meaningless 3-4x spikes, so those days are omitted rather than clamped.
     """
-    filled = fill_daily(daily)
+    filled = fill_daily(daily, through)
     loads = [load for _, load in filled]
     series: list[tuple[date, float]] = []
     for i, (day, _load) in enumerate(filled):

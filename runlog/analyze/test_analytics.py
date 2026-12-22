@@ -127,6 +127,24 @@ def test_acwr_ratio_after_warmup() -> None:
     assert series[-1][1] == 1.0
 
 
+def test_performance_management_runs_on_through_rest_days() -> None:
+    pmc = analytics.performance_management(
+        [(date(2026, 1, 1), 42.0)], through=date(2026, 1, 3)
+    )
+    assert [
+        (p.day.day, round(p.fitness, 3), round(p.fatigue, 3), round(p.form, 3))
+        for p in pmc
+    ] == [(1, 1.0, 6.0, 0.0), (2, 0.976, 5.143, -5.0), (3, 0.953, 4.408, -4.167)]
+
+
+def test_acwr_series_runs_on_through_rest_days() -> None:
+    base = date(2026, 1, 1)
+    daily = [(base + timedelta(days=d), 70.0) for d in range(28)]
+    # Two days off: five loaded days in the last 7, 26 in the last 28.
+    series = analytics.acwr_series(daily, through=base + timedelta(days=29))
+    assert series[-1] == (base + timedelta(days=29), round((5 / 7) / (26 / 28), 2))
+
+
 def test_daily_trimp_credits_a_run_without_hr_like_runs_at_its_pace() -> None:
     start = datetime(2026, 6, 1, 7)
     easy = [_run(start + timedelta(days=d), avg_hr=130.0) for d in range(5)]

@@ -60,6 +60,7 @@ class TodayCard:
     session: PlannedSession | None
     guidance: Guidance
     forecast: RaceForecast | None
+    load_through: date | None  # last day the load figures (tsb, acwr) know about
     fresh_records: tuple[RecordEvent, ...]
     standing_records: tuple[RecordEvent, ...]  # current all-time bests
 
@@ -186,9 +187,10 @@ def build_today(
     trimp_pctile = (
         _percentile(yesterday_trimp, window) if yesterday_trimp is not None else None
     )
-    pmc = analytics.performance_management(daily)
-    tsb = round(pmc[-1].form, 1) if pmc else None
-    acwr_series = analytics.acwr_series(daily)
+    known = queries.health_data_through(conn)
+    pmc = analytics.performance_management(daily, known)
+    tsb = round(pmc[-1].next_form, 1) if pmc else None
+    acwr_series = analytics.acwr_series(daily, known)
     acwr = acwr_series[-1][1] if acwr_series else None
 
     session = schedule.session_on(today) if schedule else None
@@ -223,6 +225,7 @@ def build_today(
         session=session,
         guidance=guidance,
         forecast=race_forecast,
+        load_through=pmc[-1].day if pmc else None,
         fresh_records=tuple(fresh),
         standing_records=tuple(
             standing[k] for k in ("1k", "5k", "10k") if k in standing

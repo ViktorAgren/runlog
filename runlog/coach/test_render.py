@@ -80,6 +80,7 @@ def test_render_today_full_card() -> None:
             n_weeks=11,
             current_best_s=740.0,
         ),
+        load_through=date(2026, 7, 16),
         fresh_records=(),
         standing_records=(
             RecordEvent(date(2026, 5, 10), "1k", "all_time", 221.0, "1k 3:41"),
@@ -110,6 +111,7 @@ def test_render_today_shows_new_records_when_fresh() -> None:
         session=None,
         guidance=Guidance("GO", ("recovered and absorbing load",)),
         forecast=None,
+        load_through=None,
         fresh_records=(
             RecordEvent(date(2026, 7, 16), "5k", "all_time", 1392.0, "5k 23:12"),
         ),
@@ -129,6 +131,7 @@ def test_render_today_sparse() -> None:
         session=None,
         guidance=Guidance("EASY", ("no green light — default easy",)),
         forecast=None,
+        load_through=None,
         fresh_records=(),
         standing_records=(),
     )
@@ -158,6 +161,27 @@ def _detail() -> WorkoutDetail:
         negative_split_pct=1.8,
         elevation_gain_m=40.0,
     )
+
+
+def test_render_today_says_when_the_data_ends() -> None:
+    card = TodayCard(
+        day=date(2026, 7, 17),
+        readiness=None,
+        yesterday_trimp=None,
+        trimp_pctile=None,
+        tsb=-4.0,
+        acwr=1.1,
+        session=None,
+        guidance=Guidance("EASY", ("no green light — default easy",)),
+        forecast=None,
+        load_through=date(2026, 7, 14),
+        fresh_records=(),
+        standing_records=(),
+    )
+    assert render.render_today(card).splitlines()[2:4] == [
+        "Yesterday   TSB -4.0 · ACWR 1.10",
+        "Data        ends Tue 14 Jul: later days are unknown, import a newer export",
+    ]
 
 
 def test_render_last_full_card() -> None:

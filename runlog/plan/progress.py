@@ -421,8 +421,9 @@ def build_progress(
     hr_max_value = hr_max if hr_max else metrics.estimated_hr_max(hr_samples)
     hr_rest_value = hr_rest if hr_rest is not None else metrics.resting_hr_median(conn)
     daily_load = analytics.daily_trimp(all_runs, hr_max_value, hr_rest_value, sex)
-    pmc = analytics.performance_management(daily_load)
-    acwr = analytics.acwr_series(daily_load)
+    known = queries.health_data_through(conn)
+    pmc = analytics.performance_management(daily_load, known)
+    acwr = analytics.acwr_series(daily_load, known)
     ef_trend = analytics.linear_trend(analytics.efficiency_factor(window))
     intensity = physiology.training_intensity_distribution(
         conn, window, hr_max_value, hr_rest_value
@@ -450,7 +451,7 @@ def build_progress(
         ctl_start=_ctl_at(pmc, start),
         ctl_now=round(pmc[-1].fitness, 1) if pmc else None,
         atl_now=round(pmc[-1].fatigue, 1) if pmc else None,
-        tsb_now=round(pmc[-1].form, 1) if pmc else None,
+        tsb_now=round(pmc[-1].next_form, 1) if pmc else None,
         acwr_now=acwr[-1][1] if acwr else None,
         efficiency_trend_per_month=(
             round(ef_trend.per_30_days, 4) if ef_trend else None

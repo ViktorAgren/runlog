@@ -184,8 +184,9 @@ def build_profile(
     hr_max_value = hr_max if hr_max else metrics.estimated_hr_max(hr_samples)
     hr_rest_value = hr_rest if hr_rest is not None else _median_resting_hr(conn)
     daily_load = analytics.daily_trimp(runs, hr_max_value, hr_rest_value, sex)
-    pmc = analytics.performance_management(daily_load)
-    acwr = analytics.acwr_series(daily_load)
+    known = queries.health_data_through(conn)
+    pmc = analytics.performance_management(daily_load, known)
+    acwr = analytics.acwr_series(daily_load, known)
     ef_trend = analytics.linear_trend(analytics.efficiency_factor(character))
     intensity = physiology.training_intensity_distribution(
         conn, character, hr_max_value, hr_rest_value
@@ -234,7 +235,7 @@ def build_profile(
         predicted_races=predictions,
         fitness_ctl=round(pmc[-1].fitness, 1) if pmc else None,
         fatigue_atl=round(pmc[-1].fatigue, 1) if pmc else None,
-        form_tsb=round(pmc[-1].form, 1) if pmc else None,
+        form_tsb=round(pmc[-1].next_form, 1) if pmc else None,
         acwr=acwr[-1][1] if acwr else None,
         efficiency_trend_per_month=round(ef_trend.per_30_days, 4) if ef_trend else None,
         vo2max=_latest(metrics.metric_series(conn, "vo2max")),

@@ -6,6 +6,7 @@ the analytics modules can stay free of embedded SQL.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from runlog.db import quality
@@ -115,6 +116,16 @@ def hr_samples(conn: sqlite3.Connection, run_ids: Sequence[ActivityId]) -> list[
             (quality.MIN_RUN_HR, quality.MAX_RUN_HR, *(int(i) for i in run_ids)),
         )
     ]
+
+
+def health_data_through(conn: sqlite3.Connection) -> date | None:
+    """The last day known to be complete from health data, run or no run.
+
+    The day of the latest reading is left out: the export may have been made before
+    that day's run.
+    """
+    last = conn.execute("SELECT MAX(start_time_utc) FROM health_metrics").fetchone()[0]
+    return date.fromisoformat(last[:10]) - timedelta(days=1) if last else None
 
 
 # --- Derived analytics store (latest-wins) ----------------------------------
