@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, assert_never
 
 from runlog.analyze import forecast
+from runlog.coach import projection as projections
 from runlog.coach import road as roads
 from runlog.plan.grading import RaceGrade, RepGrade, SteadyGrade
 
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
 
     from runlog.coach.daily import LastCard, TodayCard
     from runlog.coach.limiters import LimiterCard
+    from runlog.coach.projection import Projection
     from runlog.coach.road import Road
     from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
     from runlog.plan.grading import FinishGrade, SessionGrade
@@ -291,6 +293,15 @@ def render_road(road: Road, hr_max: float) -> str:
             )
         )
     return "\n".join(lines)
+
+
+def render_goal(road: Road, projection: Projection | None, hr_max: float) -> str:
+    """Where the athlete stands on the way to the race, and where the plan leads."""
+    text = render_road(road, hr_max)
+    if projection is None:
+        return text
+    ahead = "\n".join(["THE PLAN AHEAD", *projections.describe(projection)])
+    return f"{text}\n\n{ahead}"
 
 
 def render_limiters(card: LimiterCard) -> str:

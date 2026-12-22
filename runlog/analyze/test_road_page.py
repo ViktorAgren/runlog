@@ -11,6 +11,7 @@ from runlog.analyze.race import RaceTest
 from runlog.analyze.report_model import FigureRef, Table
 from runlog.coach.road import Line, NextTest, PastTest, Road
 from runlog.coach.same_speed import Reading, SameSpeed
+from runlog.coach.test_projection import LONGER_PLAN, projected
 from runlog.domain import RaceGoal
 
 _START = RaceTest(
@@ -74,7 +75,9 @@ def build_road(same_speed: tuple[SameSpeed, ...] = ()) -> Road:
 
 
 def test_build_page_lists_every_test_with_its_prediction_and_the_line() -> None:
-    page = road_page.build_page(build_road(), 190.0, {"road_to_goal": "t/road.svg"})
+    page = road_page.build_page(
+        build_road(), None, 190.0, {"road_to_goal": "t/road.svg"}
+    )
     tests = page.sections[0]
     assert (page.title, page.standing, page.tone, len(page.sections)) == (
         "Road to 41:00",
@@ -104,7 +107,10 @@ def test_build_page_lists_every_test_with_its_prediction_and_the_line() -> None:
 
 def test_build_page_compares_heart_rate_between_tests() -> None:
     page = road_page.build_page(
-        build_road((FALLING,)), 190.0, {"road_to_goal": "a.svg", "same_speed": "b.svg"}
+        build_road((FALLING,)),
+        None,
+        190.0,
+        {"road_to_goal": "a.svg", "same_speed": "b.svg"},
     )
     between = page.sections[1]
     assert between.table == Table(
@@ -127,3 +133,24 @@ def test_build_page_compares_heart_rate_between_tests() -> None:
             "too steady to be scatter.",
         )
     ]
+
+
+def test_build_page_shows_where_the_plan_leads_week_by_week() -> None:
+    page = road_page.build_page(
+        build_road(),
+        projected(LONGER_PLAN),
+        190.0,
+        {"road_to_goal": "a.svg", "plan_ahead": "c.svg"},
+    )
+    ahead = page.sections[1]
+    assert ahead.table is not None
+    assert (ahead.title, ahead.figures[0].path, ahead.table.header) == (
+        "The plan ahead",
+        "c.svg",
+        ("Week of", "Running", "Load", "Fitness after", "Form after", "Highest ACWR"),
+    )
+    assert (ahead.table.rows[0], ahead.table.rows[2], ahead.table.rows[-1]) == (
+        ("8 Jun", "4:00 h", "350", "40", "-15", "1.00"),
+        ("22 Jun, outlined", "4:00 h", "350", "44", "-13", "1.10"),
+        ("27 Jul", "0:40 h", "40", "42", "+17", "1.00"),
+    )

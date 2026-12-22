@@ -51,7 +51,7 @@ from runlog.analyze.report_model import (
     TodayPlan,
 )
 from runlog.analyze.series import Scalar, from_trends
-from runlog.coach import limiters, render
+from runlog.coach import limiters, projection, render
 from runlog.coach import road as roads
 from runlog.db import queries, store
 from runlog.plan.profile import CHARACTER_DAYS, character_window_start
@@ -813,11 +813,17 @@ def _run(
     race_forecast = _race_forecast(conn, runs, db_path)
     today = datetime.now().date()
     road = roads.build_road(conn, schedule, runs, today) if schedule else None
+    plan_ahead = None
     road_charts: list[Path] = []
-    if road is not None:
+    if schedule is not None and road is not None:
         road_charts.append(charts.road_chart(road, training_dir))
         if road.same_speed:
             road_charts.append(charts.same_speed_chart(road.same_speed, training_dir))
+        if pmc:
+            trained = projection.training_days(conn, runs, daily)
+            plan_ahead = projection.project(schedule, trained, pmc[-1].day)
+        if plan_ahead is not None:
+            road_charts.append(charts.plan_ahead_chart(plan_ahead, training_dir))
         produced += road_charts
 
     # Advanced models: Critical Speed from best efforts, and a daily readiness
@@ -1174,6 +1180,7 @@ def _run(
         road=(
             road_page.build_page(
                 road,
+                plan_ahead,
                 hr_max_value,
                 {
                     path.stem: path.relative_to(out_dir).as_posix()
@@ -1200,7 +1207,7 @@ def _run(
         gallery_html=gallery_html,
         catalog_html=catalog_html,
         index_html=index_html,
-        road_text=render.render_road(road, hr_max_value) if road else "",
+        road_text=render.render_goal(road, plan_ahead, hr_max_value) if road else "",
     )
 
 

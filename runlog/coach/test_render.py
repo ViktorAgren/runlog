@@ -15,6 +15,7 @@ from runlog.analyze.test_road_page import FALLING, build_road
 from runlog.coach import render
 from runlog.coach.daily import EffortLine, Guidance, LastCard, TodayCard
 from runlog.coach.limiters import LimiterCard, LimiterFinding
+from runlog.coach.test_projection import LONGER_PLAN, projected
 from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
 from runlog.domain import RaceGoal
 from runlog.plan.grading import (
@@ -319,6 +320,23 @@ def test_render_road_answers_whether_the_goal_is_on_track() -> None:
         "rate. A race sits at 90% or more, so it likely understates you.",
         "12.7 km/h   reps · HR 164 on 22 Jun · falling over 4 sessions since 1 Jun",
     ]
+
+
+def test_render_goal_ends_with_where_the_plan_leads() -> None:
+    road = build_road()
+    alone = render.render_goal(road, None, 190.0)
+    with_plan = render.render_goal(road, projected(LONGER_PLAN), 190.0)
+    assert (alone, with_plan.splitlines()[-4:]) == (
+        render.render_road(road, 190.0),
+        [
+            "THE PLAN AHEAD",
+            "The plan takes fitness (CTL) from 37 to 47 by 26 Jul and leaves 42 on "
+            "race morning, with form (TSB) +17.",
+            "ACWR peaks at 1.10 in the week of 15 Jun, under the 1.3 limit.",
+            "10% more load from 22 Jun to 12 Jul would leave 43, with ACWR at most "
+            "1.14. Decide that after the test on 21 Jun, and only if nothing hurts.",
+        ],
+    )
 
 
 def test_render_weekly_shows_what_came_of_every_session() -> None:

@@ -38,7 +38,7 @@ from runlog.analyze.style import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from datetime import date, datetime
     from pathlib import Path
 
@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from runlog.analyze.records import RecordEvent
     from runlog.analyze.response import MarkerResponse
     from runlog.analyze.stats import TrendTest
+    from runlog.coach.projection import Projection
     from runlog.coach.road import Road
     from runlog.coach.same_speed import SameSpeed
 
@@ -437,6 +438,43 @@ def road_chart(road: Road, out_dir: Path) -> Path:
     ax.yaxis.set_major_locator(MultipleLocator(120))
     style.date_axis(ax)
     return style.save(fig, out_dir, "road_to_goal.svg")
+
+
+def plan_ahead_chart(projection: Projection, out_dir: Path) -> Path:
+    """Fitness and form at the end of each week, run and planned, to race morning."""
+    fig, axes = style.stacked(2)
+    now, race = projection.past[-1], projection.race_morning
+    sundays = [
+        p
+        for p in projection.past
+        if p.day.weekday() == 6 and (now.day - p.day).days <= 84
+    ]
+    planned = [p for p in projection.ahead if p.day.weekday() == 6]
+    # The race label goes on the side the line doesn't come from.
+    panels: tuple[tuple[str, Callable[[PmcPoint], float], str, int], ...] = (
+        ("Fitness (CTL)", lambda point: point.fitness, ".0f", -16),
+        ("Form (TSB)", lambda point: point.next_form, "+.0f", 16),
+    )
+    for ax, (title, value, digits, side) in zip(axes, panels, strict=True):
+        ax.set_title(title, loc="left", fontsize=12)
+        for points, dashes in (
+            ([*sundays, now], "solid"),
+            ([now, *planned, race], (0, (4, 3))),
+        ):
+            ax.plot(
+                [p.day for p in points],
+                [value(p) for p in points],
+                color=PRIMARY,
+                lw=2,
+                ls=dashes,
+            )
+        ax.scatter([now.day], [value(now)], s=64, color=PRIMARY, zorder=4)
+        ax.scatter([race.day], [value(race)], s=70, marker="D", color=INK, zorder=4)
+        ax.margins(y=0.3)
+        _note(ax, now.day, value(now), f"now {value(now):{digits}}", (0, 16))
+        _note(ax, race.day, value(race), f"race {value(race):{digits}}", (0, side))
+    style.date_axis(axes[-1])
+    return style.save(fig, out_dir, "plan_ahead.svg")
 
 
 def same_speed_chart(groups: Sequence[SameSpeed], out_dir: Path) -> Path:

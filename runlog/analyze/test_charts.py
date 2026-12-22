@@ -74,6 +74,13 @@ def test_road_charts_write_figures(tmp_path: Path) -> None:
     ] == [True, True]
 
 
+def test_plan_ahead_chart_writes_a_figure(tmp_path: Path) -> None:
+    from runlog.coach.test_projection import LONGER_PLAN, projected
+
+    built = projected(LONGER_PLAN)
+    assert _wrote_png(charts.plan_ahead_chart(built, tmp_path))
+
+
 def test_best_effort_pace_chart_writes_png(tmp_path: Path) -> None:
     from runlog.analyze.analytics import EffortRecord
 

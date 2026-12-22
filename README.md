@@ -90,7 +90,8 @@ instead and prints status; add `--report` to regenerate the report.
   single-file `report.html` plus a terminal summary (see *Methods* below). With a
   goal race in the plan it opens on the road to that goal: every race and time
   trial against the line to the target time, a prediction for each test made only
-  from the runs before it, and heart rate at the same treadmill speeds in between.
+  from the runs before it, heart rate at the same treadmill speeds in between, and
+  the plan's load run forward to race day: fitness, form and ACWR week by week.
   `--since DATE` limits the window, `--weeks N` the summary length,
   `--min-distance KM` drops aborted starts, and `--hr-max BPM` overrides the
   configured max.
@@ -105,7 +106,8 @@ instead and prints status; add `--report` to regenerate the report.
   found in `~/Downloads` (`--downloads DIR` for another folder), then lists every
   planned session of the last finished week and the current one as done, moved,
   missed or still to do, each graded like `last`, rebuilds the report from
-  `analysis_since` in `athlete.toml` and prints whether the goal race is on track.
+  `analysis_since` in `athlete.toml` and prints whether the goal race is on track
+  and where the rest of the plan leads.
   A session run on another day is recognised by its reps or its length.
 - **`limiters`** — a deterministic, no-LLM diagnosis that ranks what caps
   performance across four axes — **engine** (aerobic ceiling: VDOT trend over

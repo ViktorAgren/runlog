@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from runlog.analyze.forecast import format_race_time
 from runlog.analyze.report_model import FigureRef, RoadPage, Section, Table
+from runlog.coach import projection as projections
 from runlog.coach import road as roads
 
 if TYPE_CHECKING:
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from runlog.analyze.analytics import EffortRecord
     from runlog.analyze.forecast import RaceForecast
     from runlog.analyze.report_model import Tone
+    from runlog.coach.projection import ProjectedWeek, Projection
     from runlog.coach.road import Line, PastTest, Road, Standing
     from runlog.coach.same_speed import SameSpeed
 
@@ -135,7 +137,54 @@ def _between_tests(road: Road, path: str) -> Section:
     )
 
 
-def build_page(road: Road, hr_max: float, figures: Mapping[str, str]) -> RoadPage:
+def _week_row(week: ProjectedWeek) -> tuple[str, ...]:
+    hours, minutes = divmod(round(week.minutes), 60)
+    monday = f"{week.monday:%-d %b}"
+    return (
+        f"{monday}, outlined" if week.outlined else monday,
+        f"{hours}:{minutes:02d} h",
+        f"{week.load:.0f}",
+        f"{week.fitness:.0f}",
+        f"{week.form:+.0f}",
+        f"{week.peak_ratio:.2f}" if week.peak_ratio is not None else _NONE,
+    )
+
+
+def _plan_ahead(projection: Projection, path: str) -> Section:
+    return Section(
+        "The plan ahead",
+        " ".join(projections.describe(projection)),
+        [
+            FigureRef(
+                "Fitness and form to race morning",
+                path,
+                "One value per week, on Sunday evening: solid is what you have run, "
+                "dashed is the plan. A planned session counts the load per minute of "
+                "your own sessions of its kind over the last eight weeks. An outlined "
+                "week has only its hours in the plan, so it takes the shape of the "
+                "longest dated week.",
+            )
+        ],
+        Table(
+            header=(
+                "Week of",
+                "Running",
+                "Load",
+                "Fitness after",
+                "Form after",
+                "Highest ACWR",
+            ),
+            rows=tuple(_week_row(week) for week in projection.weeks),
+        ),
+    )
+
+
+def build_page(
+    road: Road,
+    projection: Projection | None,
+    hr_max: float,
+    figures: Mapping[str, str],
+) -> RoadPage:
     """The page's content; ``figures`` maps a chart's name to its path."""
     km = road.line.distance_m / 1000
     sections = [
@@ -158,6 +207,8 @@ def build_page(road: Road, hr_max: float, figures: Mapping[str, str]) -> RoadPag
     ]
     if road.same_speed:
         sections.append(_between_tests(road, figures["same_speed"]))
+    if projection is not None:
+        sections.append(_plan_ahead(projection, figures["plan_ahead"]))
     return RoadPage(
         title=f"Road to {format_race_time(road.line.target_s)}",
         standing=road.standing,
