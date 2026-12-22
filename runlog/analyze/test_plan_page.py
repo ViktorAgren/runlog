@@ -11,6 +11,7 @@ import pytest
 
 from runlog.analyze import plan_page
 from runlog.analyze.plan_page import (
+    Coaching,
     LineView,
     Mark,
     PlanPage,
@@ -18,23 +19,26 @@ from runlog.analyze.plan_page import (
     RunView,
     SessionView,
     WeekView,
+    WhatIf,
 )
 from runlog.analyze.streams import StreamSample
 from runlog.analyze.test_road_page import build_road
-from runlog.coach import weekly
+from runlog.analyze.workout_card import Compared, Guide
+from runlog.coach import checkpoints, weekly
+from runlog.coach.progression import NextSpeed
 from runlog.coach.projection import Projection, TrainingDay
-from runlog.coach.road import Road
+from runlog.coach.rep_sessions import RepSession
 from runlog.coach.test_projection import LONGER_PLAN, projected
 from runlog.coach.weekly import SessionReview, WeekReview
 from runlog.domain import ActivityId
 from runlog.plan.grading import (
-    FinishGrade,
     RaceGrade,
     RepGrade,
     SessionGrade,
     SteadyGrade,
 )
 from runlog.plan.progress import WorkoutDetail
+from runlog.plan.revise import Band, Zone
 from runlog.plan.schedule import PlanSchedule, parse_schedule
 from runlog.plan.steps import Block, Step
 from runlog.plan.test_grading import _detail, _lap
@@ -51,6 +55,9 @@ WU 15 min + 3×[8 min T · 90 s jog] + CD 10 min · ~55 min |
 | Jul 17 | Fri | Rest | — | — | Full rest |
 | Jul 19 | Sun | Long | 5:30–6:10/km | ≤150 | \
 1:50; last 15 min @ Marathon 5:05–5:20/km |
+
+*One hard day and one long one.*
+
 | Jul 28 | Tue | 5k TIME TRIAL | by feel | max | \
 WU 12 min → 5 km → CD 10 min · ~45 min |
 | Aug 2 | Sun | 10k RACE | 4:06/km | max | go |
@@ -61,14 +68,19 @@ def _schedule() -> PlanSchedule:
     return parse_schedule(_PLAN, Path("p.md"), date(2026, 7, 13))
 
 
+_NO_COACHING = Coaching(
+    road=None, projection=None, checkpoints=None, speeds=(), history=()
+)
+
+
 def _page(
     *runs: WorkoutDetail,
-    road: Road | None = None,
-    projection: Projection | None = None,
+    plan: str = _PLAN,
+    coaching: Coaching = _NO_COACHING,
 ) -> PlanPage:
-    schedule = _schedule()
+    schedule = parse_schedule(plan, Path("p.md"), date(2026, 7, 13))
     reviews = weekly.review_plan(schedule, runs, date(2026, 7, 19))
-    return plan_page.build_page(schedule, reviews, date(2026, 7, 19), road, projection)
+    return plan_page.build_page(schedule, reviews, date(2026, 7, 19), coaching)
 
 
 def _view(page: PlanPage, day: date) -> SessionView:
@@ -105,16 +117,30 @@ def test_build_page_lays_the_weeks_out_as_a_calendar() -> None:
     ]
 
 
-def test_build_page_puts_the_run_next_to_the_session_it_did() -> None:
-    jog = _lap(90, 200.0, 150.0, 160.0)
-    rep = _lap(480, 1684.0, 165.0, 171.0)
+def test_build_page_numbers_the_weeks_and_counts_what_is_done() -> None:
+    run = replace(_detail(), day=date(2026, 7, 13), distance_km=5.0, moving_s=2100)
+    assert [(w.number, w.note, w.done, w.planned) for w in _page(run).weeks] == [
+        (1, "One hard day and one long one.", 1, 3),
+        (2, "", 0, 0),
+        (3, "", 0, 2),
+    ]
+
+
+def _threshold_run(day: date) -> WorkoutDetail:
+    rep, jog = _lap(480, 1684.0, 165.0, 171.0), _lap(90, 200.0, 150.0, 160.0)
     laps = (_lap(900, 2500.0), *[rep, jog] * 3, _lap(600, 1500.0))
+    return replace(_detail(laps), day=day)
+
+
+def test_build_page_puts_the_run_next_to_the_session_it_did() -> None:
     run = replace(
-        _detail(laps),
+        _threshold_run(date(2026, 7, 15)),
         activity_id=ActivityId(7),
-        day=date(2026, 7, 15),
         moving_s=3300,
         distance_km=9.65,
+        easy_pct=57.4,
+        moderate_pct=9.3,
+        hard_pct=33.3,
     )
     page = _page(run)
     assert _view(page, date(2026, 7, 14)) == SessionView(
@@ -122,7 +148,24 @@ def test_build_page_puts_the_run_next_to_the_session_it_did() -> None:
         title="Threshold",
         effort=4,
         length="55",
-        facts="55 min, about 10 km on the belt.",
+        kind="Threshold",
+        work="3 × 8 min",
+        kmh="12.6",
+        hr="165–175",
+        guide=Guide(
+            purpose="Raises the speed you can hold for about an hour. The higher that "
+            "is, the easier 4:06/km gets.",
+            how=(
+                "Heart rate should pass 165 by the second rep. Over 175, take 0.2 km/h "
+                "off.",
+                "Every rep at the same speed. Even beats fast.",
+                "Finish every rep with heart rate at 170 or lower, and the next "
+                "session goes to 12.8 km/h.",
+            ),
+            rpe=None,
+        ),
+        speed="",
+        facts="55 min, about 10 km.",
         blocks=(
             Block(
                 times=1, steps=(Step(name="Warm-up", effort=1, seconds=900, kmh=10),)
@@ -143,9 +186,24 @@ def test_build_page_puts_the_run_next_to_the_session_it_did() -> None:
             activity_id=ActivityId(7),
             link="activities/7.html",
             moved_to=date(2026, 7, 15),
-            summary="9.7 km in 55:00. 3 of 3 reps at 4:45/km, as planned. Heart rate "
-            "peaked at 171, in the planned range.",
-            reps=(RepRow(time="8:00", pace="4:45", peak_hr="171"),) * 3,
+            summary="9.7 km in 55:00. All as planned.",
+            kmh="12.6",
+            hr="171",
+            compared=(
+                Compared(what="Reps", planned="3 × 8 min", ran="3 of 3", off=""),
+                Compared(what="Pace", planned="4:40–4:50/km", ran="4:45/km", off=""),
+                Compared(
+                    what="Highest heart rate", planned="165–175", ran="171", off=""
+                ),
+                Compared(what="Time", planned="55 min", ran="55:00", off=None),
+            ),
+            zones=(58, 9, 33),
+            reps=(
+                RepRow(
+                    time="8:00", kmh="12.6", pace="4:45", avg_hr="165", peak_hr="171"
+                ),
+            )
+            * 3,
         ),
     )
     assert page.runs == (ActivityId(7),)
@@ -165,8 +223,7 @@ def test_build_page_puts_the_run_next_to_the_session_it_did() -> None:
                 peak_hr=178.0,
                 hr_verdict="ABOVE BAND",
             ),
-            "2 of 3 reps at 4:51/km, slower than planned. Heart rate peaked at 178, "
-            "above the planned range.",
+            ("10.0 km in 56:40. 3 of 3 not as planned.", "12.4", "178"),
             id="reps",
         ),
         pytest.param(
@@ -180,88 +237,178 @@ def test_build_page_puts_the_run_next_to_the_session_it_did() -> None:
                 peak_hr=None,
                 hr_verdict=None,
             ),
-            "4 reps at 4:45/km.",
-            id="reps without a band or heart rate",
+            ("10.0 km in 56:40.", "12.6", "–"),
+            id="reps with nothing to hold them against",
         ),
         pytest.param(
             13,
             SteadyGrade(
                 pace_s_per_km=432.0,
                 pace_verdict="SLOWER",
-                avg_hr=124.0,
-                peak_hr=129.0,
-                hr_verdict="UNDER CAP",
+                avg_hr=134.0,
+                peak_hr=139.0,
+                hr_verdict="OVER CAP",
                 finish=None,
             ),
-            "Steady at 7:12/km, slower than planned, which is fine on an easy day. "
-            "Heart rate averaged 124, under the cap.",
-            id="slow easy run",
-        ),
-        pytest.param(
-            19,
-            SteadyGrade(
-                pace_s_per_km=350.0,
-                pace_verdict="IN BAND",
-                avg_hr=146.0,
-                peak_hr=155.0,
-                hr_verdict="UNDER CAP ON AVERAGE",
-                finish=FinishGrade(
-                    seconds=900.0,
-                    pace_s_per_km=300.0,
-                    pace_verdict="FASTER",
-                    avg_hr=160.0,
-                ),
-            ),
-            "Steady at 5:50/km, as planned. Heart rate averaged 146, under the cap "
-            "with peaks above it. The finish was 15:00 at 5:00/km, faster than "
-            "planned.",
-            id="long run with its finish",
-        ),
-        pytest.param(
-            19,
-            SteadyGrade(
-                pace_s_per_km=None,
-                pace_verdict=None,
-                avg_hr=None,
-                peak_hr=None,
-                hr_verdict=None,
-                finish=None,
-            ),
-            "The laps show no faster finish.",
-            id="long run without its finish",
+            ("10.0 km in 56:40. 1 of 3 not as planned.", "8.3", "134"),
+            id="easy run",
         ),
         pytest.param(
             28,
             RaceGrade(distance_m=5000.0, seconds=1190.0, avg_hr=174.0),
-            "5 km in 19:50, 3:58/km. Heart rate averaged 174.",
+            ("10.0 km in 56:40.", "15.1", "174"),
             id="time trial",
         ),
         pytest.param(
-            14, None, "The laps don't show the planned session.", id="not graded"
+            14,
+            None,
+            (
+                "10.0 km in 56:40. The laps don't show the planned session.",
+                "10.6",
+                "145",
+            ),
+            id="not graded",
         ),
     ],
 )
 def test_build_page_says_how_the_run_went(
-    day: int, grade: SessionGrade | None, expected: str
+    day: int, grade: SessionGrade | None, expected: tuple[str, str, str]
 ) -> None:
     schedule = _schedule()
     session = schedule.session_on(date(2026, 7, day))
     assert session is not None
     done = SessionReview(session=session, status="DONE", run=_detail(), grade=grade)
     week = WeekReview(monday=date(2026, 7, 13), sessions=(done,), runs=(), unplanned=())
-    page = plan_page.build_page(schedule, [week], date(2026, 7, 31), None, None)
+    page = plan_page.build_page(schedule, [week], date(2026, 7, 31), _NO_COACHING)
     run = _view(page, session.day).run
     assert run is not None
-    assert run.summary == f"10.0 km in 56:40. {expected}"
+    assert (run.summary, run.kmh, run.hr) == expected
+
+
+@pytest.mark.parametrize(
+    ("day", "expected"),
+    [
+        (date(2026, 7, 13), ("35 min", "9.0", "≤130")),
+        (date(2026, 7, 14), ("3 × 8 min", "12.6", "165–175")),
+        (date(2026, 7, 17), ("", "", "")),
+        (date(2026, 7, 19), ("1:50 h, last 15 min faster", "", "≤150")),
+        (date(2026, 7, 28), ("5 km in 19:51", "15.2", "max")),
+        (date(2026, 8, 2), ("10 km in 41:00", "14.6", "max")),
+    ],
+)
+def test_build_page_sums_every_session_up_for_the_week(
+    day: date, expected: tuple[str, str, str]
+) -> None:
+    view = _view(_page(coaching=replace(_NO_COACHING, road=build_road())), day)
+    assert (view.work, view.kmh, view.hr) == expected
+
+
+_LATER = """
+| Jul 21 | Tue | Threshold | 4:40–4:50/km | 165–175 | 3×[8 min T · 90 s jog] |
+| Jul 23 | Thu | VO2 | 4:10–4:20/km | 175–185 | \
+4×[4 min @ 4:15/km (14.1 km/h) · 90 s jog] + 6×20 s fast (16.0 km/h) |
+| Jul 30 | Thu | Threshold | 4:40–4:50/km | 165–175 | 3×[8 min T · 90 s jog] |
+"""
+
+
+def _speed(zone: Zone, day: int, kmh: float) -> NextSpeed:
+    return NextSpeed(
+        zone=zone,
+        day=date(2026, 7, day),
+        kmh=kmh,
+        reason="ROOM",
+        proposed=None,
+        ran_on=date(2026, 7, 14),
+        ran_kmh=12.6,
+        peak_hr=168.0,
+        hr_middle=170,
+        hr_high=175,
+    )
+
+
+def test_build_page_uses_a_new_speed_from_its_first_session_on() -> None:
+    page = _page(
+        _threshold_run(date(2026, 7, 14)),
+        plan=_PLAN + _LATER,
+        coaching=replace(_NO_COACHING, speeds=(_speed("Threshold", 21, 12.8),)),
+    )
+    advice = (
+        "12.8 km/h, up from 12.6. Every rep on 14 Jul was finished with heart rate at "
+        "170 or lower, so there's room."
+    )
+    views = [_view(page, date(2026, 7, day)) for day in (14, 21, 23, 30)]
+    assert [(view.kmh, view.speed) for view in views] == [
+        ("12.6", f"Tue 21 Jul: {advice}"),
+        ("12.8", advice),
+        ("14.1", ""),
+        ("12.8", ""),
+    ]
+    assert [view.guide.how[-1] for view in views[1:2] if view.guide] == [
+        "12.8 km/h is the top of your pace range until the next test."
+    ]
+
+
+def test_build_page_steps_up_in_a_range_that_is_not_in_the_plan_yet() -> None:
+    speed = replace(
+        _speed("Threshold", 21, 13.1),
+        reason="NEW RANGE",
+        proposed=Band(fast_s=268, slow_s=281),
+    )
+    page = _page(plan=_PLAN + _LATER, coaching=replace(_NO_COACHING, speeds=(speed,)))
+    view = _view(page, date(2026, 7, 30))
+    assert view.guide is not None
+    assert (view.session.pace_low_s, view.kmh, view.guide.how[-1]) == (
+        280.0,
+        "13.1",
+        "Finish every rep with heart rate at 170 or lower, and the next session goes "
+        "to 13.3 km/h.",
+    )
+
+
+def test_build_page_keeps_the_speed_of_a_session_from_before_a_new_range() -> None:
+    faster = _PLAN.replace("set 12.6", "set 13.1") + _LATER.replace(
+        "4:40–4:50", "4:28–4:41"
+    )
+    page = _page(plan=faster)
+    assert [_view(page, date(2026, 7, day)).kmh for day in (14, 21, 30)] == [
+        "12.6",
+        "13.1",
+        "13.1",
+    ]
+
+
+def test_build_page_brings_the_history_and_the_checkpoints() -> None:
+    schedule = _schedule()
+    ran = RepSession(
+        day=date(2026, 7, 7),
+        activity_id=ActivityId(3),
+        thread="Threshold",
+        count=3,
+        rep_s=480.0,
+        pace_s=285.0,
+        peak_hr=171.0,
+    )
+    road = build_road()
+    points = checkpoints.build(schedule, road, [ran], [], [])
+    page = _page(
+        coaching=replace(_NO_COACHING, road=road, checkpoints=points, history=(ran,))
+    )
+    assert page.ladder is not None
+    assert (
+        [before.what for before in page.before],
+        page.ladder.threshold,
+        [rung.what for rung in page.ladder.rungs],
+        page.threads,
+    ) == (["3 × 8 min"], "12.6", ["5 km in 19:51", "10 km in 41:00"], {})
 
 
 def test_build_page_holds_a_test_and_the_race_against_the_line() -> None:
-    page = _page(road=build_road())
+    page = _page(coaching=replace(_NO_COACHING, road=build_road()))
     trial, race = _view(page, date(2026, 7, 28)), _view(page, date(2026, 8, 2))
     (step,) = trial.blocks[1].steps
     assert (trial.title, trial.facts) == (
         "5 km test",
-        "45 min, about 9 km on the belt. The line to 41:00 asks for 19:51.",
+        "45 min, about 9 km. The line to 41:00 asks for 19:51.",
     )
     assert (step.name, round(step.seconds), step.kmh) == ("5 km test", 1191, 15.2)
     assert (race.title, race.facts, race.blocks) == (
@@ -272,7 +419,7 @@ def test_build_page_holds_a_test_and_the_race_against_the_line() -> None:
 
 
 def test_build_page_draws_the_line_with_the_tests_on_it() -> None:
-    page = _page(road=build_road())
+    page = _page(coaching=replace(_NO_COACHING, road=build_road()))
     assert (page.title, page.line) == (
         "Road to 41:00",
         LineView(
@@ -318,8 +465,12 @@ def test_build_page_draws_the_line_with_the_tests_on_it() -> None:
     )
 
 
+def _what_if(projection: Projection) -> WhatIf | None:
+    return _page(coaching=replace(_NO_COACHING, projection=projection)).what_if
+
+
 def test_build_page_works_out_every_change_to_the_plan() -> None:
-    what_if = _page(projection=projected(LONGER_PLAN)).what_if
+    what_if = _what_if(projected(LONGER_PLAN))
     assert what_if is not None
     assert (what_if.span, what_if.changes, what_if.lost_weeks) == (
         "22 June to 12 July",
@@ -411,7 +562,7 @@ def test_build_page_says_what_takes_the_load_ratio_over_the_limit(
         done=_six_runs_a_week(date(2026, 4, 13), (50,) * 8),
         planned=_six_runs_a_week(date(2026, 6, 8), loads),
     )
-    what_if = _page(projection=projection).what_if
+    what_if = _what_if(projection)
     assert what_if is not None
     outcome = what_if.outcomes[lost][what_if.changes.index(change)]
     assert (outcome.ratio, outcome.warning) == (ratio, warning)
@@ -419,14 +570,14 @@ def test_build_page_says_what_takes_the_load_ratio_over_the_limit(
 
 def test_build_page_offers_only_a_lost_week_when_it_is_too_late_to_add_load() -> None:
     projection = replace(projected(LONGER_PLAN), more=None)
-    what_if = _page(projection=projection).what_if
+    what_if = _what_if(projection)
     assert what_if is not None
     assert (what_if.span, what_if.changes, len(what_if.outcomes)) == ("", (0,), 8)
 
 
 def test_build_page_asks_no_what_if_in_race_week() -> None:
     race_week = replace(projected(LONGER_PLAN), race_day=date(2026, 6, 13), more=None)
-    assert _page(projection=race_week).what_if is None
+    assert _what_if(race_week) is None
 
 
 def _samples(

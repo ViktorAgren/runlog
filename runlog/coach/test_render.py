@@ -15,6 +15,7 @@ from runlog.analyze.test_road_page import FALLING, build_road
 from runlog.coach import render
 from runlog.coach.daily import EffortLine, Guidance, LastCard, TodayCard
 from runlog.coach.limiters import LimiterCard, LimiterFinding
+from runlog.coach.progression import NextSpeed
 from runlog.coach.test_paces import proposed
 from runlog.coach.test_projection import LONGER_PLAN, projected
 from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
@@ -39,6 +40,18 @@ _DURABILITY_RX = (
     "aerobic volume to build fatigue resistance."
 )
 _SPEED_REASON = "short-distance efforts +5% vs your CS curve · D' 200 m reserve"
+_NEXT_SPEED = NextSpeed(
+    zone="Threshold",
+    day=date(2026, 7, 21),
+    kmh=12.8,
+    reason="ROOM",
+    proposed=None,
+    ran_on=date(2026, 7, 14),
+    ran_kmh=12.6,
+    peak_hr=169.0,
+    hr_middle=170,
+    hr_high=175,
+)
 
 
 def _session() -> PlannedSession:
@@ -193,6 +206,29 @@ def test_render_today_says_when_the_data_ends() -> None:
     assert render.render_today(card).splitlines()[2:4] == [
         "Yesterday   TSB -4.0 · ACWR 1.10",
         "Data        ends Tue 14 Jul: later days are unknown, import a newer export",
+    ]
+
+
+def test_render_today_puts_the_belt_speed_below_the_plan() -> None:
+    card = TodayCard(
+        day=date(2026, 7, 21),
+        readiness=None,
+        yesterday_trimp=None,
+        trimp_pctile=None,
+        tsb=None,
+        acwr=None,
+        session=_session(),
+        guidance=Guidance("GO", ("recovered and absorbing load",)),
+        forecast=None,
+        load_through=None,
+        fresh_records=(),
+        standing_records=(),
+    )
+    assert render.render_today(card, _NEXT_SPEED).splitlines()[3:] == [
+        "Plan        Tempo — WU + 2x2.5 km @ Threshold",
+        "Belt        12.8 km/h, up from 12.6. Every rep on 14 Jul was finished with "
+        "heart rate at 170 or lower, so there's room.",
+        "Guidance    GO — recovered and absorbing load",
     ]
 
 
@@ -402,7 +438,11 @@ def test_render_weekly_shows_what_came_of_every_session() -> None:
         unplanned=(extra,),
     )
     card = WeeklyCard(
-        day=date(2026, 7, 19), plan="p.md", through=date(2026, 7, 18), weeks=(week,)
+        day=date(2026, 7, 19),
+        plan="p.md",
+        through=date(2026, 7, 18),
+        weeks=(week,),
+        speeds=(_NEXT_SPEED,),
     )
     assert render.render_weekly(card).splitlines() == [
         "WEEKLY REVIEW — Sun 2026-07-19 · data through Sat 18 Jul",
@@ -419,6 +459,10 @@ def test_render_weekly_shows_what_came_of_every_session() -> None:
         "Sun 19 Jul  Long · TO DO · 1:45; last 15 min @ Marathon 4:55-5:10/km",
         "            5:30-6:10/km · HR ≤150 (Z2)",
         "Also ran    Sat 18 Jul · 7.1 km · 36:12 · 5:06/km",
+        "",
+        "NEXT SPEEDS",
+        "Tue 21 Jul  Threshold · 12.8 km/h, up from 12.6. Every rep on 14 Jul was "
+        "finished with heart rate at 170 or lower, so there's room.",
     ]
 
 
@@ -434,7 +478,9 @@ def test_render_weekly_shows_what_came_of_every_session() -> None:
     ],
 )
 def test_render_weekly_without_a_week(through: date | None, expected: str) -> None:
-    card = WeeklyCard(day=date(2026, 7, 19), plan="p.md", through=through, weeks=())
+    card = WeeklyCard(
+        day=date(2026, 7, 19), plan="p.md", through=through, weeks=(), speeds=()
+    )
     assert render.render_weekly(card) == expected
 
 

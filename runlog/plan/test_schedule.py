@@ -357,3 +357,65 @@ def test_belt_speeds_come_from_the_zone_table() -> None:
         14.0,
         None,
     ]
+
+
+def test_belt_speeds_carry_the_effort_of_their_zone() -> None:
+    parsed = _parse("""# Plan 2026-06-01
+| Zone | Pace | Treadmill @1% | HR | RPE |
+|---|---|---|---|---|
+| Easy | 5:30–6:10/km | 9.7–10.9 km/h · **set 10.0** | ≤150 | 3 |
+| Threshold | 4:40–4:50/km | 12.4–12.9 km/h · **set 12.6** | 165–175 | 6–7 |
+| Interval (VO2) | 4:10–4:20/km | 13.8–14.4 km/h · **set 14.1** | 175–185 | hard |
+""")
+    assert [parsed.rpe(zone) for zone in ("easy", "threshold", "vo2", "rep")] == [
+        "3",
+        "6–7",
+        None,
+        None,
+    ]
+
+
+def test_notes_are_the_first_italics_below_a_week() -> None:
+    parsed = _parse("""# Plan 2026-06-01
+
+*Written before any week, so about none of them.*
+
+### Week 1 — Base
+
+| Jun 3 | Wed | Easy | 6:00–6:40/km | ≤150 | 60 min |
+| Jun 7 | Sun | Long | 6:00–6:40/km | ≤150 | 1:30 |
+
+Watch: 60 min easy.
+
+*Easy running only, so **keep it slow**:
+`Wed` is the longer day.*
+
+*A second note is left out.*
+
+### Week 2 — Build
+
+| Jun 10 | Wed | Easy | 6:00–6:40/km | ≤150 | 65 min |
+
+*Not* a note, as only *some* of it is in italics.
+
+### Week 3 — Lighter
+
+| Jun 17 | Wed | Easy | 6:00–6:40/km | ≤150 | 40 min |
+
+*Less of everything.*
+
+### Race week
+
+| Jun 24 | Wed | Easy | 6:00–6:40/km | ≤150 | 30 min |
+
+## Advice
+
+*About the whole plan, not the race week.*
+""")
+    assert parsed.notes == (
+        schedule.WeekNote(
+            monday=date(2026, 6, 1),
+            text="Easy running only, so keep it slow: Wed is the longer day.",
+        ),
+        schedule.WeekNote(monday=date(2026, 6, 15), text="Less of everything."),
+    )

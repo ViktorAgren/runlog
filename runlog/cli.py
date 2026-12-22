@@ -286,20 +286,23 @@ def _resolve_schedule(plan_arg: str | None) -> PlanSchedule | None:
 
 
 def _cmd_today(args: argparse.Namespace) -> int:
-    from runlog.coach import daily, render
+    from runlog.coach import daily, render, weekly
 
     conn = _open_db()
     cfg = load_athlete_config()
     hr_max, hr_rest = _hr_from(args, cfg)
+    schedule = _resolve_schedule(args.plan)
+    today = date.today()
     card = daily.build_today(
-        conn,
-        _resolve_schedule(args.plan),
-        date.today(),
-        hr_max=hr_max,
-        hr_rest=hr_rest,
-        sex=cfg.sex,
+        conn, schedule, today, hr_max=hr_max, hr_rest=hr_rest, sex=cfg.sex
     )
-    print(render.render_today(card))
+    speeds = (
+        weekly.build_weekly(conn, schedule, today, hr_max, hr_rest).speeds
+        if schedule
+        else ()
+    )
+    belt = next((speed for speed in speeds if speed.day == today), None)
+    print(render.render_today(card, belt))
     return 0
 
 

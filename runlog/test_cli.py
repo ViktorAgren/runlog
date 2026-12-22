@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from runlog.cli import main
+from runlog.coach.test_weekly import _threshold_record
 from runlog.db import store
 from runlog.domain import Activity, ActivityRecord, SourceId, StreamPoint
 from runlog.ingest.test_apple_ingest import _build_export
@@ -302,6 +303,31 @@ def test_cli_today_and_last_on_empty_db(
     assert today_out.startswith("TODAY —")
     assert "no active plan schedule" in today_out
     assert "No runs in the database yet." in last_out
+
+
+def test_cli_today_gives_the_speed_the_last_session_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date.today()
+    ran = today - timedelta(days=7)
+    path = tmp_path / "data" / "plans" / "plan.md"
+    path.parent.mkdir(parents=True)
+    asked = "Tue | Threshold | 4:40–4:50/km | 165–175 | 3×[8 min T · 90 s jog]"
+    path.write_text(
+        f"# Plan {ran}\n| {ran:%b %-d} | {asked} |\n| {today:%b %-d} | {asked} |\n"
+    )
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "data"))
+    assert main(["db", "init"]) == 0
+    store.store_record(
+        store.connect(tmp_path / "data" / "runlog.db"), _threshold_record(ran)
+    )
+    capsys.readouterr()
+
+    assert main(["today"]) == 0
+    assert (
+        f"\nBelt        12.7 km/h, up from 12.5. Every rep on {ran:%-d %b} was "
+        "finished with heart rate at 170 or lower, so there's room.\n"
+    ) in capsys.readouterr().out
 
 
 def test_cli_limiters_on_empty_db(

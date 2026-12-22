@@ -1,0 +1,245 @@
+"""The checkpoints to the goal time, laid out for the plan's page.
+
+Pure formatting of what ``coach.checkpoints`` works out.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, assert_never
+
+from runlog.analyze import workout_card
+from runlog.analyze.forecast import format_race_time
+from runlog.coach.checkpoints import PaceCheck, TimeCheck
+from runlog.plan.grading import RaceGrade, RepGrade
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from datetime import date
+
+    from runlog.coach.checkpoints import Belts, Checkpoint, Checkpoints, Result, Stakes
+    from runlog.coach.rep_sessions import RepSession
+    from runlog.coach.road import Line
+    from runlog.coach.weekly import SessionReview
+
+State = Literal["REACHED", "NOT REACHED", "AHEAD"]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Rung:
+    """One thing that has to be true by a day."""
+
+    day: date
+    what: str
+    note: str
+    is_test: bool
+    state: State
+    threshold: str  # belt speeds that go with it
+    vo2: str
+    has_threshold: bool  # trained at that speed already
+    has_vo2: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ResultView:
+    """What one result in the next test means."""
+
+    time: str
+    against: str
+    speeds: str  # threshold and VO2 from then on
+    after: str
+    meaning: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Decision:
+    """The next test, with a range of results to try."""
+
+    day: date
+    distance: str
+    after: str  # what the last number on each result is
+    speeds_from: date
+    results: tuple[ResultView, ...]
+    asked: int  # the result closest to what the line asks for
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Ladder:
+    goal: str
+    start_day: date
+    start: str
+    start_note: str
+    threshold: str  # trained at now
+    vo2: str
+    rungs: tuple[Rung, ...]
+    decision: Decision | None
+
+
+def _km(distance_m: float) -> str:
+    return f"{distance_m / 1000:g} km"
+
+
+def _outcome(check: Checkpoint, review: SessionReview | None) -> tuple[State, str]:
+    """Whether a checkpoint was reached, and what was run once it is behind."""
+    if review is None or review.status == "OPEN":
+        return "AHEAD", ""
+    if review.run is None:
+        return "NOT REACHED", "Not run"
+    match check, review.grade:
+        case TimeCheck(needed_s=needed_s), RaceGrade(seconds=seconds):
+            on_time = round(seconds) <= round(needed_s)
+            ran = f"You ran {format_race_time(seconds)}"
+            return "REACHED" if on_time else "NOT REACHED", ran
+        case PaceCheck(reps=reps), RepGrade(full=full, pace_s_per_km=pace_s) as grade:
+            held = full >= reps.count and grade.pace_verdict != "SLOWER"
+            ran = f"You ran {full} at {format_race_time(pace_s)}/km"
+            return "REACHED" if held else "NOT REACHED", ran
+        case _:
+            return "NOT REACHED", "The laps don't show it"
+
+
+def _time_rung(check: TimeCheck, goal_pace: str) -> tuple[str, str]:
+    distance = _km(check.distance_m)
+    pace = f"{format_race_time(check.needed_s / (check.distance_m / 1000))}/km"
+    what = f"{distance} in {format_race_time(check.needed_s)}"
+    if pace == goal_pace and not check.session.is_race:
+        return what, f"{pace}: race pace, held for {distance}"
+    return what, pace
+
+
+def _pace_rung(check: PaceCheck, goal_pace: str, is_first: bool) -> tuple[str, str]:
+    count, seconds = check.reps.count, check.reps.seconds
+    note = f"{count * seconds / 60:g} min at race pace"
+    if is_first:
+        note = f"Your first {note}"
+    elif "road" in check.session.kind.lower():
+        note = f"{note}, on the road"
+    return f"{count} × {workout_card.length(seconds)} at {goal_pace}", note
+
+
+def _rung(
+    check: Checkpoint,
+    trained: tuple[float, float],
+    review: SessionReview | None,
+    goal_pace: str,
+    is_first: bool,
+) -> Rung:
+    match check:
+        case TimeCheck():
+            what, note = _time_rung(check, goal_pace)
+        case PaceCheck():
+            what, note = _pace_rung(check, goal_pace, is_first)
+        case _:
+            assert_never(check)
+    state, ran = _outcome(check, review)
+    return Rung(
+        day=check.session.day,
+        what=what,
+        note=ran or note,
+        is_test=isinstance(check, TimeCheck),
+        state=state,
+        threshold=f"{check.belts.threshold:.1f}",
+        vo2=f"{check.belts.vo2:.1f}",
+        has_threshold=trained[0] >= check.belts.threshold,
+        has_vo2=trained[1] >= check.belts.vo2,
+    )
+
+
+def _speeds_sentence(result: Result, in_use: Belts) -> str:
+    changes = {
+        "threshold": result.belts.threshold - in_use.threshold,
+        "VO2": result.belts.vo2 - in_use.vo2,
+    }
+    slower = [zone for zone, change in changes.items() if change < 0]
+    faster = [zone for zone, change in changes.items() if change > 0]
+    speeds = "speeds" if len(slower or faster) > 1 else "speed"
+    if slower:
+        return (
+            f"It lowers your {' and '.join(slower)} {speeds}, because your last two "
+            "sessions there didn't go to plan either."
+        )
+    if faster:
+        return f"It raises your {' and '.join(faster)} {speeds}."
+    if result.ahead_s < 0:
+        return "Your training speeds stay: a slow test alone never lowers them."
+    return "It confirms your training speeds."
+
+
+def _left(result: Result, line: Line, weeks: float) -> str:
+    goal, left_s = format_race_time(line.target_s), result.worth_s - line.target_s
+    if round(left_s) <= 0:
+        return f"That is worth {goal} already."
+    return (
+        f"{format_race_time(left_s)} left to {goal} in {weeks:.0f} weeks, about "
+        f"{left_s / weeks:.0f} s a week."
+    )
+
+
+def _result(result: Result, stakes: Stakes, line: Line) -> ResultView:
+    against = "On the line"
+    if result.ahead_s:
+        side = "ahead" if result.ahead_s > 0 else "behind"
+        against = f"{format_race_time(abs(result.ahead_s))} {side}"
+    weeks = (line.race_day - stakes.test.day).days / 7
+    is_last = stakes.after.day == line.race_day
+    return ResultView(
+        time=format_race_time(result.seconds),
+        against=against,
+        speeds=f"{result.belts.threshold:.1f} / {result.belts.vo2:.1f}",
+        after=format_race_time(result.worth_s if is_last else result.next_needed_s),
+        meaning=" ".join(
+            [_speeds_sentence(result, stakes.in_use), _left(result, line, weeks)]
+        ),
+    )
+
+
+def _decision(stakes: Stakes, line: Line) -> Decision:
+    after, results = stakes.after, stakes.results
+    return Decision(
+        day=stakes.test.day,
+        distance=_km(stakes.test.distance_m),
+        after=(
+            f"Worth over {_km(line.distance_m)}"
+            if after.day == line.race_day
+            else f"Then {_km(after.distance_m)} on {after.day:%-d %b}"
+        ),
+        speeds_from=stakes.first_day,
+        results=tuple(_result(result, stakes, line) for result in results),
+        asked=min(range(len(results)), key=lambda n: abs(results[n].ahead_s)),
+    )
+
+
+def _kmh(ran: RepSession | None) -> float:
+    return round(ran.kmh, 1) if ran else 0.0
+
+
+def build(
+    checkpoints: Checkpoints, line: Line, reviews: Mapping[date, SessionReview]
+) -> Ladder:
+    """The checkpoints as rungs, from the test the line starts at to the race."""
+    start = line.start.effort
+    trained = _kmh(checkpoints.threshold), _kmh(checkpoints.vo2)
+    goal_pace = f"{format_race_time(line.target_s / (line.distance_m / 1000))}/km"
+    first = next((c for c in checkpoints.every if isinstance(c, PaceCheck)), None)
+    return Ladder(
+        goal=format_race_time(line.target_s),
+        start_day=start.when,
+        start=f"{_km(start.distance_m)} in {format_race_time(start.seconds)}",
+        start_note=(
+            f"Worth {format_race_time(line.worth_s(line.start))} over "
+            f"{_km(line.distance_m)}"
+        ),
+        threshold=f"{trained[0]:.1f}" if trained[0] else "–",
+        vo2=f"{trained[1]:.1f}" if trained[1] else "–",
+        rungs=tuple(
+            _rung(
+                check,
+                trained,
+                reviews.get(check.session.day),
+                goal_pace,
+                check is first,
+            )
+            for check in checkpoints.every
+        ),
+        decision=_decision(checkpoints.stakes, line) if checkpoints.stakes else None,
+    )

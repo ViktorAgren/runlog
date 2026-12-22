@@ -48,12 +48,15 @@ class Line:
     target_s: float
     target_vdot: float
 
-    def seconds(self, day: date, distance_m: float) -> float:
-        """The time the line asks for over a distance on a day along it."""
+    def vdot(self, day: date) -> float:
+        """The race fitness the line asks for on a day along it."""
         first = self.start.effort.when
         share = (day - first).days / (self.race_day - first).days
-        needed = self.start.vdot + share * (self.target_vdot - self.start.vdot)
-        return race.equivalent_seconds(needed, distance_m)
+        return self.start.vdot + share * (self.target_vdot - self.start.vdot)
+
+    def seconds(self, day: date, distance_m: float) -> float:
+        """The time the line asks for over a distance on a day along it."""
+        return race.equivalent_seconds(self.vdot(day), distance_m)
 
     def worth_s(self, test: RaceTest) -> float:
         """What a test is worth over the goal race's distance."""
