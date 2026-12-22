@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 from runlog.analyze import html_report, style
@@ -12,6 +15,7 @@ from runlog.analyze.activities_view import (
     LapRow,
     ZoneBand,
 )
+from runlog.analyze.plan_page import build_page
 from runlog.analyze.report_model import (
     FigureRef,
     Kpi,
@@ -23,6 +27,10 @@ from runlog.analyze.report_model import (
     Table,
     TodayPlan,
 )
+from runlog.analyze.test_road_page import build_road
+from runlog.coach.test_projection import LONGER_PLAN, projected
+from runlog.domain import ActivityId
+from runlog.plan.schedule import parse_schedule
 
 
 def _row() -> ActivityRow:
@@ -202,6 +210,18 @@ def test_render_opens_on_the_report_without_a_goal_race(tmp_path: Path) -> None:
     ] == [False, True, True]
 
 
+def test_render_links_the_plan_when_it_has_a_page(tmp_path: Path) -> None:
+    model = ReportModel(
+        title="Report", subtitle="", generated_at="", kpis=[], sections=[]
+    )
+    linked = replace(model, plan_link="plan.html")
+    assert [
+        '<a class="tab" href="plan.html">Plan</a>'
+        in html_report.render(each, tmp_path).read_text(encoding="utf-8")
+        for each in (model, linked)
+    ] == [False, True]
+
+
 def test_render_includes_activities_tab_and_rows(tmp_path: Path) -> None:
     model = ReportModel(
         title="Running analytics report",
@@ -276,6 +296,53 @@ def test_render_catalog_lists_every_run_linking_to_its_page(tmp_path: Path) -> N
     assert checks == (True, True, True, True, True)
 
 
+def test_render_plan_embeds_the_page_and_its_traces(tmp_path: Path) -> None:
+    session = "60 min </script><script>alert(1)</script>"
+    schedule = parse_schedule(
+        f"| Jul 14 | Tue | Easy | 5:30–6:10/km | ≤150 | {session} |",
+        Path("p.md"),
+        date(2026, 7, 13),
+    )
+    page = build_page(schedule, [], date(2026, 7, 13), None, None)
+
+    path = html_report.render_plan(page, {ActivityId(7): [(0, 10.8, 140)]}, tmp_path)
+
+    html = path.read_text(encoding="utf-8")
+    embedded = html.split('id="data">')[1].split("</script>")[0]
+    data = json.loads(embedded)
+    (week,) = data["page"]["weeks"]
+    assert (path.name, "<title>Training plan</title>" in html) == ("plan.html", True)
+    assert (
+        data["page"]["through"],
+        week["monday"],
+        week["days"][1]["session"]["description"],
+        data["traces"],
+    ) == ("2026-07-13", "2026-07-13", session, {"7": [[0, 10.8, 140]]})
+
+
+def test_render_plan_leaves_out_what_there_is_nothing_to_show_for(
+    tmp_path: Path,
+) -> None:
+    schedule = parse_schedule(
+        "| Jul 14 | Tue | Easy | 5:30–6:10/km | ≤150 | 60 min |",
+        Path("p.md"),
+        date(2026, 7, 13),
+    )
+    page = build_page(schedule, [], date(2026, 7, 13), None, None)
+    bare = html_report.render_plan(page, {}, tmp_path).read_text(encoding="utf-8")
+    full = html_report.render_plan(
+        build_page(
+            *(schedule, [], date(2026, 7, 13)),
+            *(build_road(), projected(LONGER_PLAN)),
+        ),
+        {},
+        tmp_path,
+    ).read_text(encoding="utf-8")
+    parts = ("The line to 41:00", "What if you train more, or miss a week?")
+    assert [part in bare for part in parts] == [False, False]
+    assert [part in full for part in parts] == [True, True]
+
+
 def test_render_index_links_the_three_surfaces(tmp_path: Path) -> None:
     page = html_report.render_index(42, 300, tmp_path)
     html = page.read_text(encoding="utf-8")
@@ -288,6 +355,12 @@ def test_render_index_links_the_three_surfaces(tmp_path: Path) -> None:
         "300 runs" in html,
     )
     assert checks == (True, True, True, True, True, True)
+
+
+def test_render_index_links_the_plan_when_there_is_one(tmp_path: Path) -> None:
+    page = html_report.render_index(42, 300, tmp_path, "Road to 41:00")
+    html = page.read_text(encoding="utf-8")
+    assert ('href="plan.html"' in html, "Road to 41:00 &rarr;" in html) == (True, True)
 
 
 def test_render_activity_pages_clears_stale_orphans(tmp_path: Path) -> None:

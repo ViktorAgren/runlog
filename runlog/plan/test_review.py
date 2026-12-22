@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from runlog.domain import ActivityId
 from runlog.plan import targets
 from runlog.plan.generate import generate_review
 from runlog.plan.profile import AthleteProfile
@@ -55,6 +56,7 @@ def _progress() -> ProgressReport:
         off_runs=1,
         workouts=[
             WorkoutDetail(
+                activity_id=ActivityId(1),
                 day=date(2026, 7, 7),
                 weekday="Tue",
                 kind="Quality",
@@ -95,6 +97,7 @@ def test_build_review_message_includes_per_rep_and_advanced() -> None:
     from runlog.plan.progress import LapSplit
 
     workout = WorkoutDetail(
+        activity_id=ActivityId(1),
         day=date(2026, 7, 7),
         weekday="Tue",
         kind="Quality",

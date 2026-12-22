@@ -6,6 +6,10 @@ next. So every session is read at one fixed point: the fourth minute of the seco
 third rep, or minutes 15 to 30 of a steady run. Treadmill runs only: outside, hills,
 wind and GPS error hide small changes.
 
+A rep where heart rate hardly climbs is left out. The jog before it lets heart rate
+drop and the rep drives it up again, so a level line was never measured: recordings
+fill the gaps a sensor leaves with one.
+
 Pure: takes loaded laps and streams.
 """
 
@@ -32,6 +36,8 @@ Point = Literal["reps", "steady"]
 Direction = Literal["falling", "rising", "no clear change"]
 
 _REP_WINDOW_S = (180, 240)
+_REP_OPENING_S = 60
+_MIN_CLIMB_BPM = 10.0  # from a rep's first minute to its fourth
 _REP_SLACK_S = 5  # a four-minute rep is often stopped a second or two early
 _STEADY_WINDOW_S = (900, 1800)
 _STEADY_BLOCKS = 3
@@ -82,6 +88,16 @@ def _mean_hr(
     return statistics.fmean(beats) if len(beats) >= _MIN_HR_SAMPLES else None
 
 
+def _rep_hr(stream: Sequence[StreamSample], start_s: float) -> float | None:
+    """Heart rate in a rep's fourth minute; None when it never climbed to it."""
+    begin, end = _REP_WINDOW_S
+    opening = _mean_hr(stream, start_s, start_s + _REP_OPENING_S)
+    hr = _mean_hr(stream, start_s + begin, start_s + end)
+    if opening is None or hr is None or hr - opening < _MIN_CLIMB_BPM:
+        return None
+    return hr
+
+
 def rep_reading(
     day: date, laps: tuple[LapSplit, ...], stream: Sequence[StreamSample]
 ) -> Reading | None:
@@ -92,8 +108,8 @@ def rep_reading(
         for rep in reps
         if rep.seconds and rep.distance_m
     ]
-    begin, end = _REP_WINDOW_S
-    if len(measured) < 2 or any(s < end - _REP_SLACK_S for _i, s, _m in measured):
+    shortest = _REP_WINDOW_S[1] - _REP_SLACK_S
+    if len(measured) < 2 or any(seconds < shortest for _i, seconds, _m in measured):
         return None
     speeds = [metres / seconds * 3.6 for _i, seconds, metres in measured]
     if max(speeds) - min(speeds) > _SAME_KMH:
@@ -103,8 +119,7 @@ def rep_reading(
     beats = [
         hr
         for index, _s, _m in measured
-        if (hr := _mean_hr(stream, starts[index] + begin, starts[index] + end))
-        is not None
+        if (hr := _rep_hr(stream, starts[index])) is not None
     ]
     if len(beats) < 2:
         return None

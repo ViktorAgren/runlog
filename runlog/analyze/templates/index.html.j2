@@ -15,6 +15,12 @@
   <h1>runlog</h1>
   <p class="lede">Local running analytics over Strava, Apple Health and Runna.</p>
   <div class="cards">
+    {% if plan_title %}
+    <a class="card" href="plan.html">
+      <h2>{{ plan_title }} &rarr;</h2>
+      <p>Every planned session with the run that did it, and what a change would do.</p>
+    </a>
+    {% endif %}
     <a class="card" href="figures.html">
       <h2>Figures &rarr;</h2>
       <p>{{ figure_count }} analysis charts, grouped by theme.</p>

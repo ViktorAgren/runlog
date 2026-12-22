@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ page.title }}</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f3f4f6; --card: #ffffff; --ink: #191919; --sub: #5c6066;
+    --line: #e2e4e8; --press: #eceef1;
+    --effort-1: #84b9f3; --effort-2: #519ced; --effort-3: #2370cd;
+    --effort-4: #1757ac; --effort-5: #0e3d7e;
+    --on-1: #0b1f38; --on-2: #0b1f38; --on-3: #ffffff; --on-4: #ffffff; --on-5: #ffffff;
+    --plan: #257de0; --change: #f47230; --warn: #9a5b00;
+    --num: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+    --body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #101112; --card: #191919; --ink: #efefef; --sub: #a3a6ab;
+      --line: #2e3033; --press: #26282b;
+      --effort-1: #1757ac; --effort-2: #2370cd; --effort-3: #338ced;
+      --effort-4: #6aabf1; --effort-5: #b6d5f8;
+      --on-1: #ffffff; --on-2: #ffffff; --on-3: #06142a; --on-4: #06142a; --on-5: #06142a;
+      --plan: #338ced; --change: #e76624; --warn: #fbb315;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 var(--body); -webkit-text-size-adjust: 100%; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; padding: 0; }
+  button:disabled { cursor: default; }
+  a { color: var(--plan); }
+  :focus-visible { outline: 3px solid var(--plan); outline-offset: 2px; border-radius: 6px; }
+
+  .app { max-width: 1120px; margin: 0 auto;
+    padding: 14px 14px calc(28px + env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: baseline; justify-content: space-between;
+    gap: 12px; padding: 4px 2px 12px; }
+  h1 { margin: 0; font: 600 26px/1 var(--num); }
+  header p { margin: 0; color: var(--sub); }
+  header b { color: var(--ink); font: 600 22px/1 var(--num); }
+  footer { color: var(--sub); font-size: 14px; padding: 16px 2px 0; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 12px;
+    background: var(--line); padding: 4px; border-radius: 12px; }
+  .tabs button { min-height: 40px; border-radius: 9px; font-weight: 600; color: var(--sub); }
+  .tabs button[aria-pressed=true] { background: var(--card); color: var(--ink); }
+  .pane { display: grid; gap: 14px; align-content: start; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+    padding: 16px; min-width: 0; }
+  h2 { margin: 0; font: 600 28px/1.05 var(--num); text-wrap: balance; }
+  h3 { margin: 0 0 4px; font: 600 21px/1.15 var(--num); }
+  .note, .when { margin: 0; color: var(--sub); font-size: 14px; }
+  .when { margin-bottom: 4px; }
+  h2 + .note { margin-top: 8px; }
+  .part { margin-top: 16px; }
+  .part + .part { border-top: 1px solid var(--line); padding-top: 16px; }
+  .more { display: inline-block; margin-top: 12px; font-size: 14px; }
+
+  .week { display: grid; grid-template-columns: 34px repeat(7, minmax(0, 1fr)) 34px;
+    gap: 4px; align-items: stretch; }
+  .week button { min-height: 58px; border-radius: 12px; display: grid; justify-items: center;
+    align-content: center; gap: 5px; font-size: 13px; color: var(--sub); }
+  .week button:hover:enabled { background: var(--press); }
+  .week button[aria-pressed=true] { background: var(--ink); color: var(--card); }
+  .week button:disabled { opacity: .45; }
+  .week .arrow { font-size: 22px; }
+  .dot { width: 22px; height: 14px; border-radius: 4px; display: grid; place-items: center;
+    font-size: 11px; font-weight: 700; line-height: 1; }
+  .dot.rest { width: 6px; height: 6px; border-radius: 50%; background: var(--line); margin: 4px 0; }
+
+  .effort-1 { background: var(--effort-1); color: var(--on-1); }
+  .effort-2 { background: var(--effort-2); color: var(--on-2); }
+  .effort-3 { background: var(--effort-3); color: var(--on-3); }
+  .effort-4 { background: var(--effort-4); color: var(--on-4); }
+  .effort-5 { background: var(--effort-5); color: var(--on-5); }
+  .race { background: var(--ink); color: var(--card); }
+  .waiting { background: none; color: inherit; }
+  .waiting.effort-1 { box-shadow: inset 0 0 0 2px var(--effort-1); }
+  .waiting.effort-2 { box-shadow: inset 0 0 0 2px var(--effort-2); }
+  .waiting.effort-3 { box-shadow: inset 0 0 0 2px var(--effort-3); }
+  .waiting.effort-4 { box-shadow: inset 0 0 0 2px var(--effort-4); }
+  .waiting.effort-5 { box-shadow: inset 0 0 0 2px var(--effort-5); }
+
+  table { border-collapse: collapse; width: 100%; font-size: 15px; margin-top: 8px; }
+  td, th { padding: 8px 0 8px 10px; border-top: 1px solid var(--line); text-align: right;
+    font-variant-numeric: tabular-nums; font-weight: 400; }
+  th { color: var(--sub); font-size: 13px; border-top: 0; padding-bottom: 4px; }
+  td:first-child, th:first-child { text-align: left; padding-left: 0; }
+  td.big { font: 600 20px/1.1 var(--num); }
+  .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 9px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 14px 0 0;
+    font-size: 15px; }
+  dt { color: var(--sub); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+
+  .caption { margin: 12px 0 2px; font-size: 13px; color: var(--sub); }
+  svg { display: block; max-width: 100%; overflow: visible; touch-action: pan-y; }
+  svg text { fill: var(--sub); font: 12px var(--body); font-variant-numeric: tabular-nums; }
+  svg text.value { fill: var(--ink); font: 600 16px var(--num); }
+  svg .grid { stroke: var(--line); }
+  svg .cursor { stroke: var(--ink); visibility: hidden; }
+  svg .curve { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+
+  .calendar { display: grid; grid-template-columns: 50px repeat(7, minmax(0, 1fr)) 42px;
+    gap: 4px; margin-top: 12px; align-items: center; }
+  .calendar .head { color: var(--sub); font-size: 12px; text-align: center; }
+  .calendar .phase { grid-column: 1 / -1; font-size: 13px; color: var(--sub); padding: 8px 0 1px; }
+  .calendar .monday { font-size: 12px; color: var(--sub); white-space: nowrap; }
+  .calendar .hours { font: 600 15px var(--num); text-align: right; }
+  .calendar .head.hours { font: 12px var(--body); }
+  .cell { height: 32px; border-radius: 7px; font: 600 14px/1 var(--num); display: grid;
+    place-items: center; width: 100%; }
+  .cell.rest { color: var(--sub); }
+  .cell.unwritten { border: 1px dashed var(--line); }
+  .cell[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px;
+    font-size: 13px; color: var(--sub); }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px;
+    margin-right: 6px; vertical-align: -1px; }
+  .legend i.unwritten { border: 1px dashed var(--sub); }
+  .legend i.stroke { height: 3px; vertical-align: 4px; }
+
+  .controls { display: grid; gap: 14px; margin: 14px 0; }
+  .controls label { display: grid; gap: 6px; font-size: 15px; }
+  .controls output { font: 600 20px/1 var(--num); float: right; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 34px;
+    margin: 0; background: linear-gradient(var(--sub), var(--sub)) center / 2px 16px no-repeat; }
+  input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px;
+    background: var(--line); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px;
+    margin-top: -10px; border-radius: 50%; background: var(--change);
+    border: 3px solid var(--card); box-shadow: 0 0 0 1px var(--sub); }
+  input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
+  input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%;
+    background: var(--change); border: 3px solid var(--card); }
+  select { min-height: 44px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--card); padding: 0 10px; width: 100%; }
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+    margin-bottom: 12px; }
+  .tile { border: 1px solid var(--line); border-radius: 12px; padding: 10px 11px; min-width: 0; }
+  .tile span { display: block; font-size: 12.5px; color: var(--sub); line-height: 1.25;
+    min-height: 2.5em; }
+  .tile b { font: 600 26px/1.1 var(--num); }
+  .tile small { display: block; font-size: 12.5px; color: var(--sub); }
+  .tile.over b { color: var(--warn); }
+
+  #tip { position: fixed; z-index: 9; pointer-events: none; background: var(--ink);
+    color: var(--card); border-radius: 8px; padding: 6px 9px; font-size: 13px;
+    line-height: 1.35; max-width: 230px; white-space: pre-line;
+    font-variant-numeric: tabular-nums; }
+
+  @media (min-width: 880px) {
+    .tabs { display: none; }
+    .panes { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px;
+      align-items: start; }
+    .pane[hidden] { display: grid !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>{{ page.title }}</h1>
+    <p id="countdown"></p>
+  </header>
+  <div class="tabs">
+    <button data-pane="session" aria-pressed="true">Session</button>
+    <button data-pane="plan" aria-pressed="false">Plan</button>
+  </div>
+  <main class="panes">
+    <section class="pane" id="session" aria-label="Session">
+      <nav class="week" id="week" aria-label="Days of the week"></nav>
+      <article class="card" id="card"></article>
+    </section>
+    <section class="pane" id="plan" aria-label="Plan" hidden>
+      <article class="card">
+        <h3>Every session{% if page.race_day %} to race day{% endif %}</h3>
+        <p class="note">Tap a day to open it. A tick means runlog has the run.</p>
+        <div class="calendar" id="calendar"></div>
+        <div class="legend" id="calendar-legend"></div>
+      </article>
+      {% if page.what_if %}
+      <article class="card">
+        <h3>What if you {% if page.what_if.span %}train more, or {% endif %}miss a week?</h3>
+        <div class="controls">
+          {% if page.what_if.span %}
+          <label><span>Training from {{ page.what_if.span }} <output id="change-text"></output></span>
+            <input type="range" id="change" min="0" max="{{ page.what_if.changes|length - 1 }}" value="{{ page.what_if.changes.index(0) }}"></label>
+          {% endif %}
+          <label>Week lost to illness<select id="lost-week"></select></label>
+        </div>
+        <div class="tiles" id="tiles"></div>
+        <div id="fitness"></div>
+        <div class="legend" id="fitness-legend"></div>
+        <p class="note part"><span id="warning"></span>
+          Fitness is built-up training load. It doesn't predict a finishing time.</p>
+      </article>
+      {% endif %}
+      {% if page.line %}
+      <article class="card">
+        <h3>{{ page.line.title }}</h3>
+        <p class="note">{{ page.line.note }}</p>
+        <div id="line"></div>
+      </article>
+      {% endif %}
+    </section>
+  </main>
+  <footer>Your exports end on <span id="through"></span>. <a href="report.html">Full report</a></footer>
+</div>
+<div id="tip" hidden></div>
+<script type="application/json" id="data">{{ data }}</script>
+<script>
+'use strict';
+const { page, traces } = JSON.parse(document.getElementById('data').textContent);
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/* Dates travel as "2026-07-14", which also sorts and compares as text. */
+const toDate = iso => new Date(`${iso}T12:00:00`);
+const toIso = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+  .map(part => String(part).padStart(2, '0')).join('-');
+const addDays = (iso, count) => {
+  const date = toDate(iso);
+  date.setDate(date.getDate() + count);
+  return toIso(date);
+};
+const shortDate = iso => `${toDate(iso).getDate()} ${MONTHS[toDate(iso).getMonth()]}`;
+const longDate = iso => `${WEEKDAYS[(toDate(iso).getDay() + 6) % 7]} ${shortDate(iso)}`;
+const clock = seconds => {
+  const total = Math.round(seconds), hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60), rest = String(total % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
+};
+
+const today = toIso(new Date());
+const days = page.weeks.flatMap(week => week.days).filter(Boolean);
+const dayOf = new Map(days.map(day => [day.session.day, day]));
+const isHard = day => day.effort >= 4;
+const isWaiting = day => day.status === 'OPEN' && day.session.day > page.through && day.session.day <= today;
+const lastHard = days.findLast(day => day.run && isHard(day));
+const nextHard = days.find(day => day.session.day > today && isHard(day));
+let picked = (lastHard || nextHard || days[0]).session.day;
+
+const byId = id => document.getElementById(id);
+
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name === 'onclick') node.addEventListener('click', value);
+    else node.setAttribute(name, value);
+  }
+  node.append(...children);
+  return node;
+}
+
+function svgEl(tag, attributes = {}, text = '') {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  if (text !== '') node.textContent = text;
+  return node;
+}
+
+function showTip(event, lines) {
+  const tip = byId('tip');
+  tip.textContent = lines.join('\n');
+  tip.hidden = false;
+  const { width, height } = tip.getBoundingClientRect();
+  const left = Math.min(innerWidth - width - 8, Math.max(8, event.clientX - width / 2));
+  tip.style.left = `${left}px`;
+  tip.style.top = `${Math.max(8, event.clientY - height - 16)}px`;
+}
+
+/* Calls back with how far across the node the pointer is, and when it leaves. */
+function onHover(node, show, hide) {
+  const move = event => show(event, event.clientX - node.getBoundingClientRect().left);
+  const leave = () => { byId('tip').hidden = true; hide(); };
+  node.addEventListener('pointermove', move);
+  node.addEventListener('pointerdown', move);
+  node.addEventListener('pointerleave', leave);
+  node.addEventListener('pointercancel', leave);
+}
+
+function chart(host, height, label) {
+  const width = host.clientWidth;
+  const svg = svgEl('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': label });
+  host.append(svg);
+  return { svg, width };
+}
+
+/* Redraws a row of buttons without losing the keyboard's place in it. */
+function replaceButtons(host, nodes) {
+  const at = [...host.children].indexOf(document.activeElement);
+  host.replaceChildren(...nodes);
+  if (at >= 0) host.children[at].focus();
+}
+
+/* A curve with a gap wherever there is no value. */
+function curve(points, x, y) {
+  let path = '', drawing = false;
+  for (const [at, value] of points) {
+    if (value !== null) path += `${drawing ? 'L' : 'M'}${x(at).toFixed(1)} ${y(value).toFixed(1)}`;
+    drawing = value !== null;
+  }
+  return path;
+}
+
+function ticks(low, high, steps, most) {
+  const step = steps.find(size => (high - low) / size <= most) || steps.at(-1), found = [];
+  for (let value = Math.ceil(low / step) * step; value <= high; value += step) found.push(value);
+  return found;
+}
+
+/* ---- A session's belt settings ---- */
+
+const allSteps = day => day.blocks.flatMap(block =>
+  Array(block.times).fill(block.steps.map((step, index) => ({ ...step, isBetween: index > 0 }))).flat());
+const topSpeed = 1.05 * Math.max(16, ...days.flatMap(allSteps).map(step => step.kmh));
+
+function drawSteps(host, steps) {
+  const height = 176, top = 24, bottom = height - 22;
+  const total = steps.reduce((sum, step) => sum + step.seconds, 0);
+  const { svg, width } = chart(host, height, `Belt speed over ${Math.round(total / 60)} minutes`);
+  const x = seconds => seconds / total * width;
+  const y = kmh => bottom - kmh / topSpeed * (bottom - top);
+  let start = 0, labelled = '';
+  for (const step of steps) {
+    const left = x(start), full = x(step.seconds);
+    const wide = Math.max(1, full - (full > 6 ? 2 : full > 2.5 ? 1 : 0));
+    const round = Math.min(4, wide / 2), up = y(step.kmh) + round;
+    svg.append(svgEl('path', {
+      d: `M${left} ${bottom}V${up}q0 ${-round} ${round} ${-round}H${left + wide - round}q${round} 0 ${round} ${round}V${bottom}Z`,
+      fill: `var(--effort-${step.effort})`,
+    }));
+    if (!step.isBetween && step.name !== labelled) {
+      svg.append(svgEl('text', { x: Math.min(left, width - 28), y: up - round - 7, class: 'value' }, step.kmh.toFixed(1)));
+      labelled = step.name;
+    }
+    start += step.seconds;
+  }
+  const every = total <= 62 * 60 ? 15 : 30;
+  for (let minute = 0; minute < total / 60; minute += every) {
+    const left = x(minute * 60), end = left > width - 18;
+    svg.append(svgEl('text', { x: left, y: height - 4, 'text-anchor': end ? 'end' : 'start' }, minute || '0 min'));
+  }
+  onHover(svg, (event, across) => {
+    let end = 0;
+    const step = steps.find(each => (end += each.seconds) > across / width * total);
+    if (step) showTip(event, [step.name, `${clock(step.seconds)} at ${step.kmh.toFixed(1)} km/h`]);
+  }, () => {});
+}
+
+function table(heads, rows) {
+  return el('table', {},
+    el('thead', {}, el('tr', {}, ...heads.map(head => el('th', {}, head)))),
+    el('tbody', {}, ...rows.map(cells => el('tr', {}, ...cells))));
+}
+
+function stepRow(block, step, index) {
+  let name = step.name;
+  if (block.times > 1) name = index ? `${name} between` : `${block.times} × ${name}`;
+  const key = el('span', { class: 'key', style: `background:var(--effort-${step.effort})` });
+  return [
+    el('td', {}, key, name),
+    el('td', {}, clock(step.seconds)),
+    el('td', { class: 'big' }, step.kmh.toFixed(1)),
+    el('td', {}, clock(3600 / step.kmh)),
+  ];
+}
+
+/* ---- What was run ---- */
+
+function drawTrace(host, session, trace) {
+  const left = 30, height = 104, end = trace.at(-1)[0], cursors = [];
+  const x = (seconds, width) => left + seconds / end * (width - left);
+  const panel = (caption, index, low, high, steps) => {
+    host.append(el('p', { class: 'caption' }, caption));
+    const { svg, width } = chart(host, height, caption);
+    const y = value => 6 + (high - value) / (high - low) * (height - 12);
+    for (const tick of ticks(low, high, steps, 4)) {
+      svg.append(
+        svgEl('line', { x1: left, x2: width, y1: y(tick), y2: y(tick), class: 'grid' }),
+        svgEl('text', { x: 0, y: y(tick) + 4 }, tick));
+    }
+    if (index === 2 && session.hr_high) {
+      const above = y(session.hr_high), below = session.hr_low ? y(session.hr_low) : above + 1.5;
+      svg.append(svgEl('rect', {
+        x: left, y: above, width: width - left, height: below - above,
+        fill: 'var(--sub)', 'fill-opacity': session.hr_low ? .16 : .7,
+      }));
+    }
+    const points = trace.map(point => [point[0], point[index]]);
+    svg.append(svgEl('path', { d: curve(points, seconds => x(seconds, width), y), class: 'curve', stroke: 'var(--plan)' }));
+    const cursor = svgEl('line', { y1: 0, y2: height, class: 'cursor' });
+    svg.append(cursor);
+    cursors.push(cursor);
+  };
+  panel('Speed, km/h', 1, 0, Math.max(topSpeed, ...trace.map(point => point[1])), [5, 10]);
+  const beats = trace.map(point => point[2]).filter(Boolean);
+  if (beats.length) {
+    const asked = [session.hr_low, session.hr_high].filter(Boolean);
+    const low = Math.floor(Math.min(...beats, ...asked) / 10) * 10;
+    const high = Math.ceil(Math.max(...beats, ...asked) / 10) * 10;
+    let caption = 'Heart rate';
+    if (session.hr_low) caption += `, with the planned ${session.hr_low}–${session.hr_high}`;
+    else if (session.hr_high) caption += `, with the ${session.hr_high} cap`;
+    panel(caption, 2, low, high, [10, 20, 25, 50]);
+  }
+  onHover(host, (event, across) => {
+    const seconds = (across - left) / (host.clientWidth - left) * end;
+    const [at, kmh, hr] = trace.reduce((best, point) =>
+      Math.abs(point[0] - seconds) < Math.abs(best[0] - seconds) ? point : best);
+    for (const cursor of cursors) {
+      cursor.setAttribute('x1', x(at, host.clientWidth));
+      cursor.setAttribute('x2', x(at, host.clientWidth));
+      cursor.style.visibility = 'visible';
+    }
+    showTip(event, [clock(at), `${kmh ?? '–'} km/h · ${hr ?? '–'} bpm`]);
+  }, () => cursors.forEach(cursor => { cursor.style.visibility = ''; }));
+}
+
+/* ---- The session card ---- */
+
+function pick(iso) {
+  picked = iso;
+  drawAll();
+}
+
+function dayClass(day) {
+  if (day.session.is_rest) return 'rest';
+  if (day.session.is_race) return 'race';
+  return `effort-${day.effort}${isWaiting(day) ? ' waiting' : ''}`;
+}
+
+function dayMark(day) {
+  if (day.run) return '✓';
+  return day.status === 'MISSED' ? '–' : '';
+}
+
+function dayLabel(day) {
+  const states = { DONE: ', done', MOVED: ', done on another day', MISSED: ', not run' };
+  return `${longDate(day.session.day)}, ${day.title}${states[day.status] || ''}`;
+}
+
+function drawWeek() {
+  const written = page.weeks.filter(week => week.days.some(Boolean));
+  const at = written.findIndex(week => week.days.includes(dayOf.get(picked)));
+  const weekday = written[at].days.indexOf(dayOf.get(picked));
+  const arrow = (text, label, week) => {
+    const button = el('button', { class: 'arrow', 'aria-label': label }, text);
+    button.disabled = !week;
+    button.onclick = () => pick((week.days[weekday] || week.days.find(Boolean)).session.day);
+    return button;
+  };
+  replaceButtons(byId('week'), [
+    arrow('‹', 'Week before', written[at - 1]),
+    ...written[at].days.map((day, index) => {
+      const iso = addDays(written[at].monday, index);
+      const button = el('button', { 'aria-pressed': iso === picked, 'aria-label': day ? dayLabel(day) : longDate(iso) },
+        el('span', {}, `${WEEKDAYS[index][0]} ${toDate(iso).getDate()}`),
+        el('span', { class: `dot ${day ? dayClass(day) : 'rest'}` }, day ? dayMark(day) : ''));
+      button.disabled = !day;
+      button.onclick = () => pick(iso);
+      return button;
+    }),
+    arrow('›', 'Week after', written[at + 1]),
+  ]);
+}
+
+function whenLine(day) {
+  let what = '';
+  if (day.session.day === today) what = 'Today · ';
+  else if (day === lastHard) what = 'Last hard session in your exports · ';
+  else if (day === nextHard) what = 'Next hard session · ';
+  return what + longDate(day.session.day);
+}
+
+function stateLine(day) {
+  if (isWaiting(day)) return `Your exports end on ${longDate(page.through)}. What you ran here shows up after the next one.`;
+  if (day.status === 'MISSED') return 'Not run.';
+  if (day.status === 'OPEN' && day.session.day <= page.through) return 'Not run yet. There is still room for it this week.';
+  return '';
+}
+
+function runPart(run, session) {
+  const part = el('div', { class: 'part' },
+    el('h3', {}, `What you ran${run.moved_to ? `, on ${longDate(run.moved_to)}` : ''}`),
+    el('p', { class: 'note' }, run.summary));
+  byId('card').append(part);
+  const trace = traces[run.activity_id];
+  if (trace.length) {
+    const host = part.appendChild(el('div'));
+    drawTrace(host, session, trace);
+  }
+  if (run.reps.length) {
+    part.append(table(['Rep', 'Time', 'Pace', 'Peak HR'], run.reps.map((rep, index) => [
+      el('td', {}, index + 1),
+      el('td', {}, rep.time),
+      el('td', { class: 'big' }, rep.pace),
+      el('td', { class: 'big' }, rep.peak_hr),
+    ])));
+  }
+  part.append(el('a', { class: 'more', href: run.link }, 'All charts for this run'));
+}
+
+function planPart(day) {
+  const { session } = day, part = el('div', { class: 'part' });
+  if (day.run) part.append(el('h3', {}, 'The plan'));
+  if (day.facts) part.append(el('p', { class: 'note' }, day.facts));
+  byId('card').append(part);
+  if (day.blocks.length) {
+    drawSteps(part.appendChild(el('div')), allSteps(day));
+    part.append(table(['Planned', 'Time', 'km/h', 'min/km'],
+      day.blocks.flatMap(block => block.steps.map((step, index) => stepRow(block, step, index)))));
+  }
+  const words = [['Pace', session.pace_text], ['Heart rate', session.hr_text], ['Session', session.description]];
+  part.append(el('dl', {}, ...words
+    .filter(([, text]) => text && !['—', '–', '-'].includes(text))
+    .flatMap(([name, text]) => [el('dt', {}, name), el('dd', {}, text)])));
+}
+
+function drawCard() {
+  const day = dayOf.get(picked), state = stateLine(day);
+  byId('card').replaceChildren(
+    el('p', { class: 'when' }, whenLine(day)),
+    el('h2', {}, day.title),
+    ...(state ? [el('p', { class: 'note' }, state)] : []));
+  if (day.run) runPart(day.run, day.session);
+  planPart(day);
+}
+
+/* ---- The whole plan ---- */
+
+function drawCalendar() {
+  const cells = [el('span'), ...WEEKDAYS.map(name => el('span', { class: 'head' }, name[0])), el('span', { class: 'head hours' }, 'Hours')];
+  for (const week of page.weeks) {
+    if (week.phase) cells.push(el('div', { class: 'phase' }, week.phase));
+    cells.push(el('span', { class: 'monday' }, shortDate(week.monday)));
+    for (const day of week.days) {
+      if (!day) cells.push(el('span', { class: week.is_outlined ? 'cell unwritten' : 'cell' }));
+      else if (day.session.is_rest) cells.push(el('span', { class: 'cell rest', 'aria-label': dayLabel(day) }, '·'));
+      else {
+        cells.push(el('button', {
+          class: `cell ${dayClass(day)}`,
+          'aria-pressed': day.session.day === picked,
+          'aria-label': dayLabel(day),
+          onclick: () => { picked = day.session.day; showPane('session'); },
+        }, dayMark(day) || day.length));
+      }
+    }
+    cells.push(el('span', { class: 'hours' }, week.hours));
+  }
+  replaceButtons(byId('calendar'), cells);
+}
+
+function drawCalendarLegend() {
+  const entry = (name, text) => el('span', {}, el('i', { class: name }), text);
+  const efforts = ['Recovery', 'Easy', 'Long', 'Threshold', 'VO2, goal pace, test'];
+  byId('calendar-legend').replaceChildren(
+    ...efforts.map((name, index) => entry(`effort-${index + 1}`, name)),
+    ...(page.weeks.some(week => week.is_outlined) ? [entry('unwritten', 'Not written yet')] : []),
+    ...(days.some(isWaiting) ? [entry('waiting effort-4', 'Waiting for your next export')] : []),
+    ...(days.some(day => day.status === 'MISSED') ? [el('span', {}, '– Not run')] : []));
+}
+
+/* ---- Lines over time ---- */
+
+function drawLines(host, { label, height, low, high, isTime, steps, format, series, marks = [] }) {
+  host.replaceChildren();
+  const { svg, width } = chart(host, height, label);
+  const left = 40, right = 14, top = 16, bottom = 22;
+  const points = series.flatMap(one => one.points), all = points.map(([iso]) => iso).sort();
+  const first = +toDate(all[0]), span = +toDate(all.at(-1)) - first;
+  const x = iso => left + (+toDate(iso) - first) / span * (width - left - right);
+  const y = value => {
+    const share = (value - low) / (high - low);  // a faster time belongs higher up
+    return top + (isTime ? share : 1 - share) * (height - top - bottom);
+  };
+  for (const tick of ticks(low, high, steps, 5)) {
+    svg.append(
+      svgEl('line', { x1: left, x2: width - right, y1: y(tick), y2: y(tick), class: 'grid' }),
+      svgEl('text', { x: 0, y: y(tick) + 4 }, format(tick)));
+  }
+  for (let iso = all[0]; iso <= all.at(-1); iso = addDays(iso, 1)) {
+    if (iso.endsWith('-01')) {
+      svg.append(svgEl('text', { x: x(iso), y: height - 4, 'text-anchor': 'middle' }, MONTHS[toDate(iso).getMonth()]));
+    }
+  }
+  for (const one of series.filter(each => each.colour)) {
+    svg.append(svgEl('path', { d: curve(one.points, x, y), class: 'curve', stroke: one.colour }));
+  }
+  for (const mark of marks) {
+    const at = x(mark.day), isAbove = mark.is_above || at > width * .6;
+    svg.append(
+      svgEl('circle', {
+        cx: at, cy: y(mark.seconds), r: 5.5, 'stroke-width': 2,
+        fill: mark.is_run ? 'var(--plan)' : 'var(--card)',
+        stroke: mark.is_run ? 'var(--card)' : 'var(--plan)',
+      }),
+      svgEl('text', {
+        x: at + (isAbove ? -10 : 11), y: y(mark.seconds) + (isAbove ? -8 : 17),
+        class: 'value', 'text-anchor': isAbove ? 'end' : 'start',
+      }, mark.label));
+  }
+  const cursor = svg.appendChild(svgEl('line', { y1: top, y2: height - bottom, class: 'cursor' }));
+  onHover(svg, (event, across) => {
+    const iso = all.reduce((best, each) => Math.abs(x(each) - across) < Math.abs(x(best) - across) ? each : best);
+    cursor.setAttribute('x1', x(iso));
+    cursor.setAttribute('x2', x(iso));
+    cursor.style.visibility = 'visible';
+    showTip(event, [longDate(iso), ...series.flatMap(one => {
+      const point = one.points.find(([day]) => day === iso);
+      return point ? [`${one.name}: ${format(point[1])}`] : [];
+    })]);
+  }, () => { cursor.style.visibility = ''; });
+}
+
+function drawWhatIf() {
+  const { what_if: { changes, outcomes, past, span } } = page;
+  const asPlanned = changes.indexOf(0), slider = byId('change');
+  const change = slider ? Number(slider.value) : asPlanned, week = byId('lost-week').selectedIndex;
+  const planned = outcomes[0][asPlanned], outcome = outcomes[week][change];
+  const isChanged = outcome !== planned;
+  if (slider) {
+    const percent = changes[change];
+    const text = percent ? `${percent > 0 ? '+' : '−'}${Math.abs(percent)}%` : 'as planned';
+    byId('change-text').textContent = text;
+    slider.setAttribute('aria-valuetext', text);
+  }
+  const tile = (name, key, isOver = false) => el('div', { class: `tile${isOver ? ' over' : ''}` },
+    el('span', {}, name),
+    el('b', {}, `${isOver ? '⚠ ' : ''}${outcome[key]}`),
+    el('small', {}, isChanged ? `plan: ${planned[key]}` : 'as planned'));
+  byId('tiles').replaceChildren(
+    tile('Fitness on race morning', 'fitness'),
+    tile('Freshness on race morning', 'form'),
+    tile('Highest load ratio', 'ratio', outcome.warning !== ''));
+  byId('warning').textContent = outcome.warning;
+
+  const series = [
+    { name: 'Until now', colour: 'var(--sub)', points: past },
+    { name: 'As planned', colour: 'var(--plan)', points: [past.at(-1), ...planned.points] },
+  ];
+  if (isChanged) {
+    const parts = outcome.points.findIndex((point, index) => point[1] !== planned.points[index][1]);
+    const points = parts < 0 ? [] : [past.at(-1), ...outcome.points].slice(parts);
+    series.push({ name: 'With your change', colour: 'var(--change)', points });
+  }
+  const values = [past, ...outcomes.flat().map(each => each.points)].flat().map(point => point[1]);
+  drawLines(byId('fitness'), {
+    label: 'Fitness until race day', height: 200, series,
+    low: Math.min(...values) - 1, high: Math.max(...values) + 1,
+    steps: [5, 10, 20, 40], format: value => String(Math.round(value)),
+  });
+  byId('fitness-legend').replaceChildren(...series.map(one =>
+    el('span', {}, el('i', { class: 'stroke', style: `background:${one.colour}` }), one.name)));
+}
+
+function drawLine() {
+  const { title, points, marks } = page.line;
+  const seconds = [...points.map(point => point[1]), ...marks.map(mark => mark.seconds)];
+  const low = Math.min(...seconds), high = Math.max(...seconds), room = (high - low) * .12;
+  drawLines(byId('line'), {
+    label: title, height: 210, isTime: true, low: low - room, high: high + room,
+    steps: [30, 60, 120, 300, 600], format: clock,
+    marks, series: [
+      { name: 'The line', colour: 'var(--plan)', points },
+      { name: 'Your test', points: marks.filter(mark => mark.is_run).map(mark => [mark.day, mark.seconds]) },
+    ],
+  });
+}
+
+/* ---- The page ---- */
+
+/* On a phone one pane is hidden, and a chart has no width to draw in there. */
+function drawAll() {
+  if (byId('session').clientWidth) {
+    drawWeek();
+    drawCard();
+  }
+  if (byId('plan').clientWidth) {
+    drawCalendar();
+    if (page.what_if) drawWhatIf();
+    if (page.line) drawLine();
+  }
+}
+
+function showPane(name) {
+  for (const button of document.querySelectorAll('[data-pane]')) {
+    const isShown = button.dataset.pane === name;
+    button.setAttribute('aria-pressed', isShown);
+    byId(button.dataset.pane).hidden = !isShown;
+  }
+  drawAll();
+  if (innerWidth < 880) scrollTo(0, 0);
+}
+
+for (const button of document.querySelectorAll('[data-pane]')) {
+  button.onclick = () => showPane(button.dataset.pane);
+}
+if (page.race_day && page.race_day >= today) {
+  const left = Math.round((toDate(page.race_day) - toDate(today)) / 864e5);
+  byId('countdown').append(el('b', {}, left), left === 1 ? ' day left' : ' days left');
+}
+byId('through').textContent = longDate(page.through);
+drawCalendarLegend();
+if (page.what_if) {
+  byId('lost-week').append(...page.what_if.lost_weeks.map(monday =>
+    el('option', {}, monday ? `Week of ${shortDate(monday)}` : 'None')));
+  byId('lost-week').onchange = drawWhatIf;
+  if (byId('change')) byId('change').oninput = drawWhatIf;
+}
+let drawnWidth = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth !== drawnWidth) drawAll();
+  drawnWidth = innerWidth;
+});
+drawAll();
+</script>
+</body>
+</html>

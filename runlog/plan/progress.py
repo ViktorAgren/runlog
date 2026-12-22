@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from runlog.analyze.metrics import Run
     from runlog.config import Sex
+    from runlog.domain import ActivityId
 
 # A run is "Quality" when this share of time sits in Z4-5, "Easy" when most time
 # is in Z1-2, else "Moderate" (mostly Z3 — often easy running under %HRmax zones).
@@ -55,6 +56,7 @@ class LapSplit:
 class WorkoutDetail:
     """One performed run, in enough detail to compare to a planned session."""
 
+    activity_id: ActivityId
     day: date
     weekday: str
     kind: str  # Recovery / Easy / Moderate / Quality
@@ -355,6 +357,7 @@ def workout_detail(
     laps = lap_splits(conn, run, stream)
     rep_hr_drift, rep_pace_cv = _rep_set_stats(laps)
     return WorkoutDetail(
+        activity_id=run.activity_id,
         day=run.start.date(),
         weekday=run.start.strftime("%a"),
         kind=_classify(zones),

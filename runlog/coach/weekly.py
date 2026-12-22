@@ -14,12 +14,14 @@ from runlog.analyze import metrics
 from runlog.coach import daily
 from runlog.db import queries
 from runlog.plan import adherence, grading
+from runlog.plan.schedule import monday_of
 
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Mapping, Sequence
     from datetime import date
 
+    from runlog.analyze.metrics import Run
     from runlog.plan.grading import SessionGrade
     from runlog.plan.progress import WorkoutDetail
     from runlog.plan.schedule import PlannedSession, PlanSchedule
@@ -96,18 +98,37 @@ def _review_week(
     )
 
 
+def review_plan(
+    schedule: PlanSchedule, runs: Sequence[WorkoutDetail], today: date
+) -> tuple[WeekReview, ...]:
+    """Every week the plan has sessions in, with those still ahead open."""
+    # A session still ahead is not done by an extra run earlier in the week.
+    due = [session for session in schedule.sessions if session.day <= today]
+    done = adherence.match_runs(due, runs)
+    mondays = sorted({monday_of(s.day) for s in schedule.sessions if not s.is_rest})
+    return tuple(
+        _review_week(monday, schedule.sessions, runs, done, today) for monday in mondays
+    )
+
+
 def review_weeks(
     schedule: PlanSchedule, runs: Sequence[WorkoutDetail], today: date
 ) -> tuple[WeekReview, ...]:
     """The last finished week and the one under way, where the plan has sessions."""
-    # A session still ahead is not done by an extra run earlier in the week.
-    due = [session for session in schedule.sessions if session.day <= today]
-    done = adherence.match_runs(due, runs)
-    monday = today - timedelta(days=today.weekday())
-    sunday = monday + timedelta(days=6)
-    mondays = [monday] if today == sunday else [monday - timedelta(days=7), monday]
-    weeks = (_review_week(m, schedule.sessions, runs, done, today) for m in mondays)
-    return tuple(week for week in weeks if week.sessions)
+    first = monday_of(today - timedelta(days=6))
+    return tuple(
+        week
+        for week in review_plan(schedule, runs, today)
+        if first <= week.monday <= today
+    )
+
+
+def data_through(conn: sqlite3.Connection, runs: Sequence[Run]) -> date | None:
+    """The last day the imported data covers; None without any data."""
+    known = [run.start.date() for run in runs]
+    if (health_through := queries.health_data_through(conn)) is not None:
+        known.append(health_through)
+    return max(known, default=None)
 
 
 def build_weekly(
@@ -119,10 +140,7 @@ def build_weekly(
 ) -> WeeklyCard:
     """The weekly review as of the last day the imported data covers."""
     runs = metrics.canonical_run_activities(conn)
-    known = [run.start.date() for run in runs]
-    if (health_through := queries.health_data_through(conn)) is not None:
-        known.append(health_through)
-    through = max(known, default=None)
+    through = data_through(conn, runs)
     if through is None:
         return WeeklyCard(day=today, plan=schedule.path.name, through=None, weeks=())
     workouts = daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest)

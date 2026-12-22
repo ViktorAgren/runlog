@@ -14,7 +14,8 @@ Commands:
                                 refresh all sources in order (Strava -> Apple ->
                                 link) then print status
     report [--out DIR] [--weeks N] [--since DATE] [--min-distance KM]
-                                render trend charts (PNG) + a terminal summary
+                                render trend charts (PNG), a page of the plan and a
+                                terminal summary
     today [--plan PATH] [--hr-max N]
                                 morning readiness + planned-session card
     last [--plan PATH] [--hr-max N]
@@ -30,7 +31,8 @@ Commands:
                                 --dry-run prints the prompt instead)
     weekly [--downloads DIR] [--plan PATH] [--hr-max N]
                                 Sunday review: import the newest exports, grade
-                                the week against the plan, rebuild the report
+                                the week against the plan, rebuild the report and
+                                the plan's page
 """
 
 from __future__ import annotations
@@ -253,6 +255,8 @@ def _cmd_report(args: argparse.Namespace) -> int:
         print(f"  {path.parent.name}/{path.name}")
     if result.report_html is not None:
         print(f"\nHTML report: {result.report_html}")
+    if result.plan_html is not None:
+        print(f"Plan: {result.plan_html}")
     for path in result.data_exports:
         print(f"Derived data: {path}")
     return 0
@@ -581,6 +585,8 @@ def _cmd_weekly(args: argparse.Namespace) -> int:
     if result.road_text:
         print(f"\n{result.road_text}\n")
     print(f"Report: {result.report_html}")
+    if result.plan_html is not None:
+        print(f"Plan: {result.plan_html}")
     return 0
 
 

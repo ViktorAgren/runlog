@@ -9,18 +9,22 @@ modern-dashboard CSS lives in the template.
 from __future__ import annotations
 
 import re
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2.utils import htmlsafe_json_dumps
 
 from runlog.analyze import svg
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from runlog.analyze.activities_view import ActivityDetail, ActivityRow
+    from runlog.analyze.plan_page import PlanPage, TracePoint
     from runlog.analyze.report_model import ReportModel, Section
+    from runlog.domain import ActivityId
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 
@@ -145,12 +149,34 @@ def render_catalog(rows: Sequence[ActivityRow], out_dir: Path) -> Path:
     return path
 
 
-def render_index(figure_count: int, activity_count: int, out_dir: Path) -> Path:
-    """Write ``out_dir/index.html``: the landing linking report, figures, catalog."""
+def render_plan(
+    page: PlanPage, traces: Mapping[ActivityId, Sequence[TracePoint]], out_dir: Path
+) -> Path:
+    """Write ``out_dir/plan.html``: the plan's page, with the traces of its runs."""
+    data = htmlsafe_json_dumps(
+        {"page": asdict(page), "traces": traces}, default=str, separators=(",", ":")
+    )
+    html = _env().get_template("plan.html.j2").render(page=page, data=data)
+    path = out_dir / "plan.html"
+    path.write_text(html, encoding="utf-8")
+    return path
+
+
+def render_index(
+    figure_count: int,
+    activity_count: int,
+    out_dir: Path,
+    plan_title: str | None = None,
+) -> Path:
+    """Write ``out_dir/index.html``: the landing linking every other page."""
     html = (
         _env()
         .get_template("index.html.j2")
-        .render(figure_count=figure_count, activity_count=activity_count)
+        .render(
+            figure_count=figure_count,
+            activity_count=activity_count,
+            plan_title=plan_title,
+        )
     )
     path = out_dir / "index.html"
     path.write_text(html, encoding="utf-8")

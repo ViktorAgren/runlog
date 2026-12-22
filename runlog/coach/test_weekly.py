@@ -84,6 +84,18 @@ def test_review_weeks_leaves_a_session_still_ahead_to_its_own_day() -> None:
     )
 
 
+def test_review_plan_goes_on_past_the_week_under_way() -> None:
+    runs = [_easy(13, 35), _threshold(14)]
+    current, ahead = weekly.review_plan(_plan(), runs, date(2026, 7, 14))
+    assert (_statuses(current), _statuses(ahead)) == (
+        [
+            *((13, "DONE", 13), (14, "DONE", 14), (15, "OPEN", None)),
+            *((16, "OPEN", None), (18, "OPEN", None), (19, "OPEN", None)),
+        ],
+        [(20, "OPEN", None), (21, "OPEN", None)],
+    )
+
+
 def test_build_weekly_grades_up_to_the_last_day_with_data(tmp_path: Path) -> None:
     conn = store.connect(tmp_path / "runlog.db")
     store.init_db(conn)

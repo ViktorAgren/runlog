@@ -18,7 +18,7 @@ from runlog.coach.limiters import LimiterCard, LimiterFinding
 from runlog.coach.test_paces import proposed
 from runlog.coach.test_projection import LONGER_PLAN, projected
 from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
-from runlog.domain import RaceGoal
+from runlog.domain import ActivityId, RaceGoal
 from runlog.plan.grading import (
     FinishGrade,
     RaceGrade,
@@ -157,6 +157,7 @@ def test_render_today_sparse() -> None:
 
 def _detail() -> WorkoutDetail:
     return WorkoutDetail(
+        activity_id=ActivityId(1),
         day=date(2026, 7, 16),
         weekday="Thu",
         kind="Quality",

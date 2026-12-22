@@ -124,6 +124,55 @@ def test_project_none_when_the_plan_cannot_be_carried_forward(plan: str) -> None
     assert projection.project(_schedule(plan), _past(), _THROUGH) is None
 
 
+@pytest.mark.parametrize(
+    ("extra", "lost_week", "race_morning", "peak"),
+    [
+        pytest.param(0.0, None, (41.61, 16.86), (1.1, date(2026, 6, 15)), id="as is"),
+        pytest.param(0.1, None, (42.85, 17.86), (1.14, date(2026, 6, 22)), id="more"),
+        pytest.param(
+            -0.2, None, (39.13, 14.86), (1.18, date(2026, 7, 13)), id="less at first"
+        ),
+        pytest.param(
+            0.0,
+            date(2026, 6, 22),
+            (38.15, 13.59),
+            (1.16, date(2026, 7, 20)),
+            id="a week lost",
+        ),
+        pytest.param(
+            0.1,
+            date(2026, 7, 6),
+            (37.52, 14.34),
+            (1.14, date(2026, 6, 22)),
+            id="more, and a week of it lost",
+        ),
+    ],
+)
+def test_what_if_carries_a_changed_plan_to_race_day(
+    extra: float,
+    lost_week: date | None,
+    race_morning: tuple[float, float],
+    peak: tuple[float, date],
+) -> None:
+    built = projected(LONGER_PLAN)
+    outlook = projection.what_if(built, extra, lost_week)
+    eve = outlook.ahead[-1]
+    assert (
+        [point.day for point in outlook.ahead],
+        (round(eve.fitness, 2), round(eve.next_form, 2)),
+        outlook.peak,
+    ) == (
+        [point.day for point in built.ahead],
+        race_morning,
+        projection.RatioPeak(ratio=peak[0], monday=peak[1]),
+    )
+
+
+def test_what_if_leaves_the_load_alone_when_the_race_is_too_close() -> None:
+    built = projected(_PLAN)
+    assert projection.what_if(built, 0.2, None).ahead == built.ahead
+
+
 def test_describe_says_where_the_plan_leads_and_what_more_load_would_change() -> None:
     assert projection.describe(projected(LONGER_PLAN)) == [
         "The plan takes fitness (CTL) from 37 to 47 by 26 Jul and leaves 42 on race "
