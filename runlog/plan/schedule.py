@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 from runlog.domain import RaceGoal
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 _MONTHS = {
@@ -61,6 +62,11 @@ _LEADING_CLOCK = re.compile(r"^(\d+):(\d{2})\b")
 _EASY_KIND = re.compile(r"^(?:easy|recovery|long|strides)\b", re.IGNORECASE)
 _REVISED = re.compile(r"Revised (\d{4}-\d{2}-\d{2})")
 _ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+# A plan's overview gives each block of weeks one row, "| Build | 5-8 | Jan 11 - Feb 7
+# | ... | ~6:15 → 6:45 (W8 lighter) |", with the hours of its first and last week.
+_BLOCK_DATES = re.compile(r"^([A-Z][a-z]{2} \d{1,2})\s*-\s*([A-Z][a-z]{2} \d{1,2})$")
+_BLOCK_HOURS = re.compile(r"^~\s*(\d+):(\d{2})(?:\s*→\s*(\d+):(\d{2}))?")
+_LIGHTER_WEEK = 0.8
 # Dates run forward through a plan, but may step back this far: to a table revising
 # earlier weeks, or to the start of a plan edited months after it began.
 _STEP_BACK = timedelta(days=150)
@@ -144,11 +150,20 @@ class PlannedSession:
         return self.hr_low is None and self.hr_high is not None
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OutlinedWeek:
+    """A week the plan gives hours for, but no dated sessions yet."""
+
+    monday: date
+    minutes: float
+
+
 @dataclass(frozen=True)
 class PlanSchedule:
     path: Path
     plan_date: date
     sessions: tuple[PlannedSession, ...]  # date-sorted
+    outline: tuple[OutlinedWeek, ...] = ()
 
     def session_on(self, day: date) -> PlannedSession | None:
         return next((s for s in self.sessions if s.day == day), None)
@@ -239,18 +254,49 @@ def _plan_date(text: str, fallback: date) -> date:
     return fallback
 
 
+def _table_rows(text: str) -> list[list[str]]:
+    """The cells of every table row, without emphasis."""
+    return [
+        [cell.strip() for cell in line.replace("**", "").strip().strip("|").split("|")]
+        for line in text.splitlines()
+        if line.lstrip().startswith("|")
+    ]
+
+
+def _outlined_weeks(cells: Sequence[str], near: date) -> list[OutlinedWeek]:
+    """The weeks of an overview row; none when the row isn't one."""
+    dates = [m for c in cells if (m := _BLOCK_DATES.match(_normalize_dashes(c)))]
+    hours = [m for c in cells if (m := _BLOCK_HOURS.match(c))]
+    if not dates or not hours:
+        return []
+    first = _parse_day(dates[0].group(1), near)
+    last = _parse_day(dates[0].group(2), first) if first else None
+    if first is None or last is None or last < first:
+        return []
+    monday = first - timedelta(days=first.weekday())
+    count = (last - monday).days // 7 + 1
+    from_h, from_min, to_h, to_min = hours[0].groups()
+    opening = int(from_h) * 60 + int(from_min)
+    closing = int(to_h) * 60 + int(to_min) if to_h else opening
+    step = (closing - opening) / max(count - 1, 1)
+    minutes = [opening + step * n for n in range(count)]
+    if "lighter" in hours[0].string:
+        minutes[-1] *= _LIGHTER_WEEK
+    return [
+        OutlinedWeek(monday=monday + timedelta(weeks=n), minutes=length)
+        for n, length in enumerate(minutes)
+    ]
+
+
 def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
     """Extract every dated session row; non-matching lines are ignored."""
     plan_date = _plan_date(text, fallback_date)
     # Each row is dated from the one before it: the plan date moves with every edit,
     # so on its own it would send December's sessions to the wrong year in January.
     near = plan_date
+    rows = _table_rows(text)
     by_day: dict[date, PlannedSession] = {}
-    for line in text.splitlines():
-        if not line.lstrip().startswith("|"):
-            continue
-        plain = line.replace("**", "").strip()
-        cells = [cell.strip() for cell in plain.strip("|").split("|")]
+    for cells in rows:
         if len(cells) < 6:
             continue
         day = _parse_day(cells[0], near)
@@ -274,8 +320,17 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
             is_rest="rest" in kind.lower(),
             is_race=_RACE.search(kind) is not None,
         )
+    dated = {day - timedelta(days=day.weekday()) for day in by_day}
+    outline = {
+        week.monday: week
+        for cells in rows
+        for week in _outlined_weeks(cells, plan_date)
+    }
     return PlanSchedule(
         path=path,
         plan_date=plan_date,
         sessions=tuple(sorted(by_day.values(), key=lambda s: s.day)),
+        outline=tuple(
+            week for day, week in sorted(outline.items()) if day not in dated
+        ),
     )

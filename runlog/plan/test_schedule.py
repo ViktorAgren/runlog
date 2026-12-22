@@ -287,3 +287,38 @@ def test_is_hr_capped_only_with_a_ceiling_and_no_floor(hr: str, capped: bool) ->
 )
 def test_session_minutes(description: str, minutes: float | None) -> None:
     assert _session(description).minutes == minutes
+
+
+def test_outline_gives_the_hours_of_weeks_without_dated_sessions() -> None:
+    parsed = _parse("""# Plan 2026-06-01
+
+| Phase | Weeks | Dates | Focus | Weekly hrs |
+|---|---|---|---|---|
+| **1 · Base** | 1–2 | Jun 1 – Jun 14 | easy | ~5:00 |
+| **2 · Build** | 3–5 | Jun 15 – Jul 5 | hard | ~6:00 → 7:00 (W5 lighter) |
+| **3 · Taper** | 6–7 | Jul 6 – Jul 18 | sharp | ~5:00 → 3:00 race wk |
+
+| Date | Day | Type | Pace | HR | Session |
+|---|---|---|---|---|---|
+| Jun 3 | Wed | Easy | 6:00–6:40/km | ≤150 | 60 min |
+| Jul 18 | Sat | 10k RACE | 4:06/km | max | go |
+""")
+    assert [(week.monday, round(week.minutes)) for week in parsed.outline] == [
+        (date(2026, 6, 8), 300),
+        (date(2026, 6, 15), 360),
+        (date(2026, 6, 22), 390),
+        (date(2026, 6, 29), 336),  # a lighter week is four fifths of a full one
+        (date(2026, 7, 6), 300),
+    ]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "| 9 | Feb 8–14 | Specific intro | 5×[3 min @ 3:54] | Tue 6×5 min |",
+        "| 3 | Jul 5 – Jun 15 | backwards | ~6:00 |",
+        "| 3 | Jun 15 – Jul 5 | no hours |",
+    ],
+)
+def test_outline_ignores_rows_without_dates_and_hours(row: str) -> None:
+    assert _parse(row).outline == ()
