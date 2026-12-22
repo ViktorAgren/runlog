@@ -173,6 +173,7 @@ class RaceTest:
 
     effort: EffortRecord  # the run's best effort, by what it was worth
     vdot: float
+    indoor: bool = False
 
 
 def select_tests(bests: Sequence[RaceTest]) -> list[RaceTest]:
@@ -195,7 +196,7 @@ def race_tests(conn: sqlite3.Connection, runs: Sequence[Run]) -> list[RaceTest]:
     bests: list[RaceTest] = []
     for run in sorted(runs, key=lambda r: r.start):
         scored = [
-            RaceTest(effort=effort, vdot=value)
+            RaceTest(effort=effort, vdot=value, indoor=run.is_indoor)
             for effort in analytics.best_effort_records(conn, [run])
             if effort.seconds >= _MIN_VDOT_SECONDS
             and (value := vdot(effort.distance_m, effort.seconds)) is not None

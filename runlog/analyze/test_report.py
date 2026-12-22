@@ -17,6 +17,7 @@ from runlog.domain import (
     SourceId,
     StreamPoint,
 )
+from runlog.plan.schedule import parse_schedule
 
 
 def _add_run(
@@ -320,6 +321,50 @@ def test_report_run_emits_pacing_trends_for_continuous_runs(tmp_path: Path) -> N
         ("training", "pace_evenness.svg"),
     }
     assert all(p.exists() for p in result.charts)
+
+
+def test_report_run_opens_on_the_road_to_the_plans_race(tmp_path: Path) -> None:
+    db_path = tmp_path / "runlog.db"
+    conn = store.connect(db_path)
+    store.init_db(conn)
+    for day, metres, seconds in ((1, 5000.0, 1250), (20, 10000.0, 2600)):
+        store.store_record(
+            conn,
+            ActivityRecord(
+                activity=Activity(
+                    source="strava",
+                    source_id=SourceId(f"test-{day}"),
+                    sport_type="Run",
+                    start_time_utc=datetime(2026, 6, day, 7, tzinfo=UTC),
+                    distance_m=metres,
+                    moving_s=seconds,
+                    avg_pace_s_per_km=seconds / metres * 1000,
+                ),
+                stream=tuple(
+                    StreamPoint(offset_s=t, distance_m=metres * t / seconds)
+                    for t in range(seconds + 1)
+                ),
+            ),
+        )
+    conn.close()
+    plan = parse_schedule(
+        "# Plan 2026-06-08\n"
+        "| Jun 8 | Mon | Easy | 6:00-6:30/km | ≤150 | 40 min |\n"
+        "| Aug 2 | Sun | 10k RACE | 4:06/km | max | go |\n",
+        Path("plan.md"),
+        date(2026, 6, 8),
+    )
+
+    result = report.run(db_path, tmp_path / "out", schedule=plan)
+
+    assert result.report_html is not None and result.gallery_html is not None
+    html = result.report_html.read_text()
+    assert (
+        result.road_text.splitlines()[0],
+        "road_to_goal.svg" in {path.name for path in result.charts},
+        '<button class="tab active" data-tab="road"' in html,
+        "Tests against the line to the goal" in result.gallery_html.read_text(),
+    ) == ("ROAD TO 41:00 — BEHIND", True, True, True)
 
 
 def test_ensemble_race_predictions_empty_without_efforts() -> None:

@@ -11,6 +11,7 @@ from runlog.analyze.analytics import EffortRecord
 from runlog.analyze.forecast import RaceForecast
 from runlog.analyze.readiness import ReadinessDay
 from runlog.analyze.records import RecordEvent
+from runlog.analyze.test_road_page import FALLING, build_road
 from runlog.coach import render
 from runlog.coach.daily import EffortLine, Guidance, LastCard, TodayCard
 from runlog.coach.limiters import LimiterCard, LimiterFinding
@@ -306,6 +307,18 @@ def test_render_last_grades_nothing_on_a_rest_day() -> None:
     rest = replace(_session(), kind="Rest", description="Full rest", is_rest=True)
     lines = render.render_last(_last_card(rest, None)).splitlines()
     assert lines[3:-1] == ["Plan        Rest (Jul 16): Full rest"]
+
+
+def test_render_road_answers_whether_the_goal_is_on_track() -> None:
+    assert render.render_road(build_road((FALLING,)), 190.0).splitlines() == [
+        "ROAD TO 41:00 — BEHIND",
+        "Your 10k on 2 Jul took 42:31 and the line asked for 42:04: 0:27 behind.",
+        "Next: 10k on Sun 2 Aug. The line asks for 41:00 (4:06/km). Your runs so far "
+        "predict 43:19 (43:12-43:26).",
+        "That prediction scales your 5k on 1 Jun, run at 89% of your maximum heart "
+        "rate. A race sits at 90% or more, so it likely understates you.",
+        "12.7 km/h   reps · HR 164 on 22 Jun · falling over 4 sessions since 1 Jun",
+    ]
 
 
 def test_render_weekly_shows_what_came_of_every_session() -> None:

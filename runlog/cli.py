@@ -519,6 +519,8 @@ def _cmd_weekly(args: argparse.Namespace) -> int:
         athlete=cfg.demographics(),
         schedule=schedule,
     )
+    if result.road_text:
+        print(f"\n{result.road_text}\n")
     print(f"Report: {result.report_html}")
     return 0
 

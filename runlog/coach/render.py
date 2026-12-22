@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, assert_never
 
 from runlog.analyze import forecast
+from runlog.coach import road as roads
 from runlog.plan.grading import RaceGrade, RepGrade, SteadyGrade
 
 if TYPE_CHECKING:
@@ -13,6 +14,7 @@ if TYPE_CHECKING:
 
     from runlog.coach.daily import LastCard, TodayCard
     from runlog.coach.limiters import LimiterCard
+    from runlog.coach.road import Road
     from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
     from runlog.plan.grading import FinishGrade, SessionGrade
     from runlog.plan.progress import WorkoutDetail
@@ -272,6 +274,22 @@ def render_weekly(card: WeeklyCard) -> str:
         lines.append(f"{card.plan} has no dated sessions for these weeks.")
     for week in card.weeks:
         lines += ["", *_week_rows(week)]
+    return "\n".join(lines)
+
+
+def render_road(road: Road, hr_max: float) -> str:
+    goal = forecast.format_race_time(road.line.target_s)
+    lines = [f"ROAD TO {goal} — {road.standing}", *roads.describe(road, hr_max)]
+    for group in road.same_speed:
+        first, last = group.readings[0], group.readings[-1]
+        lines.append(
+            _row(
+                f"{group.kmh:.1f} km/h",
+                f"{group.point} · HR {last.hr:.0f} on {last.day:%-d %b} · "
+                f"{group.direction} over {len(group.readings)} sessions since "
+                f"{first.day:%-d %b}",
+            )
+        )
     return "\n".join(lines)
 
 

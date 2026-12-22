@@ -87,7 +87,10 @@ instead and prints status; add `--report` to regenerate the report.
 ### Analysis and daily use
 
 - **`report`** — compute analytics, render ~40 PNG charts, and write a
-  single-file `report.html` plus a terminal summary (see *Methods* below).
+  single-file `report.html` plus a terminal summary (see *Methods* below). With a
+  goal race in the plan it opens on the road to that goal: every race and time
+  trial against the line to the target time, a prediction for each test made only
+  from the runs before it, and heart rate at the same treadmill speeds in between.
   `--since DATE` limits the window, `--weeks N` the summary length,
   `--min-distance KM` drops aborted starts, and `--hr-max BPM` overrides the
   configured max.
@@ -101,9 +104,9 @@ instead and prints status; add `--report` to regenerate the report.
 - **`weekly`** — the Sunday review. Imports the newest Strava and Apple exports
   found in `~/Downloads` (`--downloads DIR` for another folder), then lists every
   planned session of the last finished week and the current one as done, moved,
-  missed or still to do, each graded like `last`, and rebuilds the report from
-  `analysis_since` in `athlete.toml`. A session run on another day is recognised by
-  its reps or its length.
+  missed or still to do, each graded like `last`, rebuilds the report from
+  `analysis_since` in `athlete.toml` and prints whether the goal race is on track.
+  A session run on another day is recognised by its reps or its length.
 - **`limiters`** — a deterministic, no-LLM diagnosis that ranks what caps
   performance across four axes — **engine** (aerobic ceiling: VDOT trend over
   recent races and time trials), **speed** (short efforts against the

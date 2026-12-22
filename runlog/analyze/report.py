@@ -37,6 +37,7 @@ from runlog.analyze import (
     records,
     report_model,
     response,
+    road_page,
     rolling,
     stats,
     streams,
@@ -50,7 +51,8 @@ from runlog.analyze.report_model import (
     TodayPlan,
 )
 from runlog.analyze.series import Scalar, from_trends
-from runlog.coach import limiters
+from runlog.coach import limiters, render
+from runlog.coach import road as roads
 from runlog.db import queries, store
 from runlog.plan.profile import CHARACTER_DAYS, character_window_start
 
@@ -165,6 +167,7 @@ class ReportResult:
     gallery_html: Path | None = None
     catalog_html: Path | None = None
     index_html: Path | None = None
+    road_text: str = ""  # is the goal race on track; empty without one
 
 
 # Report sections for the HTML dashboard: (title, narrative, figure stems).
@@ -808,6 +811,14 @@ def _run(
     if record_events:
         produced.append(charts.records_chart(record_events, analytics_dir))
     race_forecast = _race_forecast(conn, runs, db_path)
+    today = datetime.now().date()
+    road = roads.build_road(conn, schedule, runs, today) if schedule else None
+    road_charts: list[Path] = []
+    if road is not None:
+        road_charts.append(charts.road_chart(road, training_dir))
+        if road.same_speed:
+            road_charts.append(charts.same_speed_chart(road.same_speed, training_dir))
+        produced += road_charts
 
     # Advanced models: Critical Speed from best efforts, and a daily readiness
     # score from the recovery markers (with its link to performance). Skip-empty
@@ -1160,12 +1171,24 @@ def _run(
         ),
         provenance=_hr_provenance(hr_max, hr_rest, hr_max_value, hr_rest_value),
         coverage=_coverage(conn, runs, quarantined, cost_source),
+        road=(
+            road_page.build_page(
+                road,
+                hr_max_value,
+                {
+                    path.stem: path.relative_to(out_dir).as_posix()
+                    for path in road_charts
+                },
+            )
+            if road
+            else None
+        ),
     )
     report_html = html_report.render(model, out_dir)
     gallery_html = html_report.render_gallery(model, out_dir)
     catalog_html = html_report.render_catalog(catalog_rows, out_dir)
     figure_count = sum(
-        1 for s in model.sections for f in s.figures if (out_dir / f.path).exists()
+        1 for s in model.all_sections for f in s.figures if (out_dir / f.path).exists()
     )
     index_html = html_report.render_index(figure_count, len(catalog_rows), out_dir)
     return ReportResult(
@@ -1177,6 +1200,7 @@ def _run(
         gallery_html=gallery_html,
         catalog_html=catalog_html,
         index_html=index_html,
+        road_text=render.render_road(road, hr_max_value) if road else "",
     )
 
 

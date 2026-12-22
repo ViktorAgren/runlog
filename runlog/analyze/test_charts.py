@@ -61,6 +61,19 @@ def test_grade_adjusted_pace_chart_writes_png(tmp_path: Path) -> None:
     assert _wrote_png(charts.grade_adjusted_pace_chart(points, tmp_path))
 
 
+def test_road_charts_write_figures(tmp_path: Path) -> None:
+    from runlog.analyze.test_road_page import FALLING, build_road
+
+    built = build_road((FALLING,))
+    assert [
+        _wrote_png(path)
+        for path in (
+            charts.road_chart(built, tmp_path),
+            charts.same_speed_chart(built.same_speed, tmp_path),
+        )
+    ] == [True, True]
+
+
 def test_best_effort_pace_chart_writes_png(tmp_path: Path) -> None:
     from runlog.analyze.analytics import EffortRecord
 
