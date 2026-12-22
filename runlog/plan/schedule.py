@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 from runlog.domain import RaceGoal
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
     from pathlib import Path
 
 _MONTHS = {
@@ -254,13 +254,33 @@ def _plan_date(text: str, fallback: date) -> date:
     return fallback
 
 
-def _table_rows(text: str) -> list[list[str]]:
-    """The cells of every table row, without emphasis."""
+def _cells(line: str) -> list[str]:
+    """The cells of a table row, without emphasis; none for any other line."""
+    if not line.lstrip().startswith("|"):
+        return []
     return [
-        [cell.strip() for cell in line.replace("**", "").strip().strip("|").split("|")]
-        for line in text.splitlines()
-        if line.lstrip().startswith("|")
+        cell.strip() for cell in line.replace("**", "").strip().strip("|").split("|")
     ]
+
+
+def _session_rows(
+    text: str, plan_date: date
+) -> Iterator[tuple[int, date, Sequence[str]]]:
+    """Each dated session row: its line in the text, its day and its cells."""
+    # Each row is dated from the one before it: the plan date moves with every edit,
+    # so on its own it would send December's sessions to the wrong year in January.
+    near = plan_date
+    for number, line in enumerate(text.splitlines()):
+        cells = _cells(line)
+        day = _parse_day(cells[0], near) if len(cells) >= 6 else None
+        if day is not None:
+            near = day
+            yield number, day, cells
+
+
+def session_days(text: str, plan_date: date) -> dict[int, date]:
+    """The day of every session row, by its line in the text."""
+    return {number: day for number, day, _cells in _session_rows(text, plan_date)}
 
 
 def _outlined_weeks(cells: Sequence[str], near: date) -> list[OutlinedWeek]:
@@ -291,18 +311,8 @@ def _outlined_weeks(cells: Sequence[str], near: date) -> list[OutlinedWeek]:
 def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
     """Extract every dated session row; non-matching lines are ignored."""
     plan_date = _plan_date(text, fallback_date)
-    # Each row is dated from the one before it: the plan date moves with every edit,
-    # so on its own it would send December's sessions to the wrong year in January.
-    near = plan_date
-    rows = _table_rows(text)
     by_day: dict[date, PlannedSession] = {}
-    for cells in rows:
-        if len(cells) < 6:
-            continue
-        day = _parse_day(cells[0], near)
-        if day is None:
-            continue
-        near = day
+    for _number, day, cells in _session_rows(text, plan_date):
         kind = cells[2]
         pace_low, pace_high = _parse_pace(cells[3])
         hr_low, hr_high = _parse_hr(cells[4])
@@ -323,8 +333,8 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
     dated = {day - timedelta(days=day.weekday()) for day in by_day}
     outline = {
         week.monday: week
-        for cells in rows
-        for week in _outlined_weeks(cells, plan_date)
+        for line in text.splitlines()
+        for week in _outlined_weeks(_cells(line), plan_date)
     }
     return PlanSchedule(
         path=path,
