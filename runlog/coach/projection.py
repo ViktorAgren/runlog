@@ -78,6 +78,8 @@ class MoreLoad:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Projection:
     race_day: date
+    done: tuple[TrainingDay, ...]
+    planned: tuple[TrainingDay, ...]
     past: tuple[PmcPoint, ...]
     ahead: tuple[PmcPoint, ...]  # from the first day without data to the race's eve
     weeks: tuple[ProjectedWeek, ...]
@@ -86,6 +88,22 @@ class Projection:
     @property
     def race_morning(self) -> PmcPoint:
         return self.ahead[-1]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RatioPeak:
+    """The highest load ratio on the way to the race."""
+
+    ratio: float
+    monday: date  # of the week it falls in
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Outlook:
+    """Where the plan leads with a change made to it."""
+
+    ahead: tuple[PmcPoint, ...]  # the days of the projection it changes
+    peak: RatioPeak | None
 
 
 def _monday(day: date) -> date:
@@ -174,8 +192,24 @@ def _planned_days(
     ]
 
 
-def _daily_load(days: Iterable[TrainingDay]) -> list[tuple[date, float]]:
-    return sorted((day.day, day.load) for day in days)
+def _carry_forward(
+    days: Iterable[TrainingDay], eve: date
+) -> tuple[list[PmcPoint], dict[date, float]]:
+    """Fitness and the load ratio on every day up to the race's eve."""
+    daily = sorted((day.day, day.load) for day in days)
+    return (
+        analytics.performance_management(daily, eve),
+        dict(analytics.acwr_series(daily, eve)),
+    )
+
+
+def _with_more_load(
+    days: Iterable[TrainingDay], extra: float, first: date, last: date
+) -> list[TrainingDay]:
+    return [
+        replace(day, load=day.load * (1 + extra)) if first <= day.day <= last else day
+        for day in days
+    ]
 
 
 def _more_load(
@@ -195,19 +229,16 @@ def _more_load(
     first, last = _monday(after_test or start) + _WEEK, race_day - _TAPER
     if first > last:
         return None
-    heavier = [
-        replace(day, load=day.load * (1 + _EXTRA)) if first <= day.day <= last else day
-        for day in ahead
-    ]
-    daily = _daily_load([*done, *heavier])
-    ratios = [r for day, r in analytics.acwr_series(daily) if day >= first]
+    heavier = _with_more_load(ahead, _EXTRA, first, last)
+    points, by_day = _carry_forward([*done, *heavier], race_day - _DAY)
+    ratios = [ratio for day, ratio in by_day.items() if day >= first]
     if not ratios:
         return None
     return MoreLoad(
         after_test=after_test,
         first=first,
         last=last,
-        fitness=analytics.performance_management(daily, race_day - _DAY)[-1].fitness,
+        fitness=points[-1].fitness,
         peak_ratio=max(ratios),
     )
 
@@ -227,10 +258,8 @@ def project(
     ahead = _planned_days(schedule, rates, through + _DAY, race.day)
     if not ahead:
         return None
-    days = [*done, *ahead]
-    daily, eve = _daily_load(days), race.day - _DAY
-    points = analytics.performance_management(daily, eve)
-    ratios = dict(analytics.acwr_series(daily, eve))
+    days, eve = [*done, *ahead], race.day - _DAY
+    points, ratios = _carry_forward(days, eve)
     outlined = {week.monday for week in schedule.outline}
     monday, weeks = _monday(through + _DAY), []
     while monday <= eve:
@@ -252,10 +281,35 @@ def project(
         monday += _WEEK
     return Projection(
         race_day=race.day,
+        done=tuple(done),
+        planned=tuple(ahead),
         past=tuple(p for p in points if p.day <= through),
         ahead=tuple(p for p in points if p.day > through),
         weeks=tuple(weeks),
         more=_more_load(schedule, done, ahead, race.day),
+    )
+
+
+def what_if(projection: Projection, extra: float, lost_week: date | None) -> Outlook:
+    """The plan with a share of load added, and no running in the week of a Monday.
+
+    Load is only added, or taken away, where ``projection.more`` has room for it.
+    """
+    days = projection.planned
+    if (more := projection.more) is not None:
+        days = tuple(_with_more_load(days, extra, more.first, more.last))
+    kept = [day for day in days if _monday(day.day) != lost_week]
+    eve = projection.race_morning.day
+    points, ratios = _carry_forward([*projection.done, *kept], eve)
+    start = projection.ahead[0].day
+    peaks = [
+        RatioPeak(ratio=ratio, monday=_monday(day))
+        for day, ratio in ratios.items()
+        if day >= _monday(start)
+    ]
+    return Outlook(
+        ahead=tuple(point for point in points if point.day >= start),
+        peak=max(peaks, key=lambda peak: peak.ratio, default=None),
     )
 
 
