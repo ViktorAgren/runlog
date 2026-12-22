@@ -40,6 +40,7 @@ def generate(
     request: PlanRequest,
     client: PlanClient | None = None,
     model: str = DEFAULT_MODEL,
+    limiter_note: str | None = None,
 ) -> TrainingPlan:
     """Ask Claude for a structured, data-grounded plan and validate it."""
     if client is None:
@@ -51,7 +52,12 @@ def generate(
         thinking={"type": "adaptive"},
         output_config={"effort": "high"},
         system=COACH_SYSTEM,
-        messages=[{"role": "user", "content": build_user_message(profile, request)}],
+        messages=[
+            {
+                "role": "user",
+                "content": build_user_message(profile, request, limiter_note),
+            }
+        ],
         output_format=TrainingPlan,
     )
     plan = response.parsed_output

@@ -298,3 +298,49 @@ def test_render_limiters_low_confidence_shows_note_and_no_curve() -> None:
         "Note        limited by missing best efforts at 3+ distances",
     ]
     assert not any(line.startswith("Curve") for line in lines)
+
+
+def test_plan_prompt_note_targets_significant_limiters_and_drops_the_rest() -> None:
+    card = LimiterCard(
+        day=date(2026, 11, 17),
+        primary="speed",
+        findings=(
+            LimiterFinding("speed", 2.0, (_SPEED_REASON,), _SPEED_RX),
+            LimiterFinding(
+                "durability", 1.0, ("fatigue fade 8% vs ref",), _DURABILITY_RX
+            ),
+            LimiterFinding("engine", 0.0, ("VDOT 60.0 rising",), _ENGINE_RX),
+            LimiterFinding("structure", 0.0, ("distribution on track",), "Hold 80/20."),
+        ),
+        confidence="low",
+        confidence_note="need best efforts at 3+ distances",
+        short_gap_pct=5.0,
+        long_gap_pct=0.0,
+    )
+    assert render.plan_prompt_note(card).splitlines() == [
+        "PRIMARY LIMITER: speed (severity 2.0/3, confidence low) — bias the plan's "
+        "emphasis toward fixing it.",
+        "- confidence note: need best efforts at 3+ distances",
+        f"- speed (2.0/3): {_SPEED_REASON} → {_SPEED_RX}",
+        f"- durability (1.0/3): fatigue fade 8% vs ref → {_DURABILITY_RX}",
+    ]
+
+
+def test_plan_prompt_note_reports_no_clear_limiter_when_all_low() -> None:
+    card = LimiterCard(
+        day=date(2026, 11, 17),
+        primary="engine",
+        findings=(
+            LimiterFinding("engine", 0.3, ("engine near curve",), _ENGINE_RX),
+            LimiterFinding("speed", 0.0, ("speed near curve",), _SPEED_RX),
+        ),
+        confidence="high",
+        confidence_note=None,
+        short_gap_pct=None,
+        long_gap_pct=None,
+    )
+    assert render.plan_prompt_note(card) == (
+        "PRIMARY LIMITER: none clear — every axis sits near the athlete's "
+        "performance curve (strongest: engine 0.3/3). Keep the plan balanced; "
+        "there is no single weakness to target."
+    )

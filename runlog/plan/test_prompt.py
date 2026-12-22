@@ -74,6 +74,18 @@ def test_dry_run_text_is_self_contained() -> None:
     assert "=== OUTPUT FORMAT ===" in text  # so a chat produces usable markdown
 
 
+def test_user_message_embeds_the_limiter_note_only_when_given() -> None:
+    note = "PRIMARY LIMITER: speed (severity 2.0/3, confidence high) — fix it."
+    assert note in build_user_message(_profile(), _request(), note)
+    assert "PRIMARY LIMITER" not in build_user_message(_profile(), _request())
+
+
+def test_coach_system_directs_the_plan_at_the_limiter() -> None:
+    text = dry_run_text(_profile(), _request(), "PRIMARY LIMITER: durability — fix it.")
+    assert "PRIMARY LIMITER line" in text  # the coach rule references it
+    assert "PRIMARY LIMITER: durability" in text  # the note itself is embedded
+
+
 def test_user_message_includes_advanced_fitness_and_cs_anchoring() -> None:
     import dataclasses
 
