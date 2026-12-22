@@ -56,8 +56,10 @@ python3 -m runlog plan --goal 5k --date 2026-09-01 \
         --days mon,wed,sat --dry-run                         # 6. training plan
 ```
 
-Once set up, `runlog sync` refreshes all sources in order (Strava → Apple →
-link) and prints status; add `--report` to regenerate the report.
+Once set up, download a fresh export from each service and run `runlog weekly`: it
+imports both, grades the week against the plan and rebuilds the report. With Strava
+API access, `runlog sync` refreshes all sources in order (Strava → Apple → link)
+instead and prints status; add `--report` to regenerate the report.
 
 ---
 
@@ -96,6 +98,12 @@ link) and prints status; add `--report` to regenerate the report.
   negative split) and grades the part the plan is about — the reps, or the
   steady running and a faster finish — against the planned pace and HR
   (`IN BAND` / `FASTER` / `OVER CAP` / …), flagging new records.
+- **`weekly`** — the Sunday review. Imports the newest Strava and Apple exports
+  found in `~/Downloads` (`--downloads DIR` for another folder), then lists every
+  planned session of the last finished week and the current one as done, moved,
+  missed or still to do, each graded like `last`, and rebuilds the report from
+  `analysis_since` in `athlete.toml`. A session run on another day is recognised by
+  its reps or its length.
 - **`limiters`** — a deterministic, no-LLM diagnosis that ranks what caps
   performance across four axes — **engine** (aerobic ceiling: VDOT trend over
   recent races and time trials), **speed** (short efforts against the
@@ -105,7 +113,7 @@ link) and prints status; add `--report` to regenerate the report.
   research-anchored reason and a prescription. A confidence flag gates the read
   on data sufficiency.
 
-`today`, `last`, and `limiters` need no API; the first two take `--plan PATH`
+None of these need an API; `today`, `last` and `weekly` take `--plan PATH`
 (default: newest in `data/plans/`).
 
 ### Planning

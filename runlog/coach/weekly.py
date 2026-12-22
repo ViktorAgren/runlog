@@ -1,0 +1,134 @@
+"""Review the training week: every planned session and the run that did it.
+
+Shows the last finished week and the one under way, so a session moved to another
+day is found and one there is still time for is not called missed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import TYPE_CHECKING, Literal
+
+from runlog.analyze import metrics
+from runlog.coach import daily
+from runlog.db import queries
+from runlog.plan import adherence, grading
+
+if TYPE_CHECKING:
+    import sqlite3
+    from collections.abc import Mapping, Sequence
+    from datetime import date
+
+    from runlog.plan.grading import SessionGrade
+    from runlog.plan.progress import WorkoutDetail
+    from runlog.plan.schedule import PlannedSession, PlanSchedule
+
+Status = Literal["DONE", "MOVED", "MISSED", "OPEN"]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SessionReview:
+    """A planned session and what came of it."""
+
+    session: PlannedSession
+    status: Status
+    run: WorkoutDetail | None  # None when missed or still open
+    grade: SessionGrade | None  # None also when the laps can't show the session
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WeekReview:
+    """One Monday-to-Sunday week of the plan."""
+
+    monday: date
+    sessions: tuple[SessionReview, ...]  # rest days left out
+    runs: tuple[WorkoutDetail, ...]
+    unplanned: tuple[WorkoutDetail, ...]  # runs that did none of the sessions
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WeeklyCard:
+    day: date
+    plan: str  # file name, to tell which plan the week is held against
+    through: date | None  # last day the data covers; None without any data
+    weeks: tuple[WeekReview, ...]
+
+
+def _review_session(
+    session: PlannedSession, run: WorkoutDetail | None, still_time: bool
+) -> SessionReview:
+    if run is None:
+        return SessionReview(
+            session=session,
+            status="OPEN" if still_time else "MISSED",
+            run=None,
+            grade=None,
+        )
+    return SessionReview(
+        session=session,
+        status="DONE" if run.day == session.day else "MOVED",
+        run=run,
+        grade=grading.grade(session, run),
+    )
+
+
+def _review_week(
+    monday: date,
+    sessions: Sequence[PlannedSession],
+    runs: Sequence[WorkoutDetail],
+    done: Mapping[date, WorkoutDetail],
+    today: date,
+) -> WeekReview:
+    days = [monday + timedelta(days=n) for n in range(7)]
+    planned = [s for s in sessions if s.day in days and not s.is_rest]
+    ran = tuple(run for run in runs if run.day in days)
+    taken = {run.day for run in ran} | {s.day for s in planned if s.day not in done}
+    free_day_left = any(day >= today and day not in taken for day in days)
+    return WeekReview(
+        monday=monday,
+        sessions=tuple(
+            _review_session(s, done.get(s.day), free_day_left or s.day >= today)
+            for s in planned
+        ),
+        runs=ran,
+        unplanned=tuple(run for run in ran if run not in done.values()),
+    )
+
+
+def review_weeks(
+    schedule: PlanSchedule, runs: Sequence[WorkoutDetail], today: date
+) -> tuple[WeekReview, ...]:
+    """The last finished week and the one under way, where the plan has sessions."""
+    # A session still ahead is not done by an extra run earlier in the week.
+    due = [session for session in schedule.sessions if session.day <= today]
+    done = adherence.match_runs(due, runs)
+    monday = today - timedelta(days=today.weekday())
+    sunday = monday + timedelta(days=6)
+    mondays = [monday] if today == sunday else [monday - timedelta(days=7), monday]
+    weeks = (_review_week(m, schedule.sessions, runs, done, today) for m in mondays)
+    return tuple(week for week in weeks if week.sessions)
+
+
+def build_weekly(
+    conn: sqlite3.Connection,
+    schedule: PlanSchedule,
+    today: date,
+    hr_max: float | None = None,
+    hr_rest: float | None = None,
+) -> WeeklyCard:
+    """The weekly review as of the last day the imported data covers."""
+    runs = metrics.canonical_run_activities(conn)
+    known = [run.start.date() for run in runs]
+    if (health_through := queries.health_data_through(conn)) is not None:
+        known.append(health_through)
+    through = max(known, default=None)
+    if through is None:
+        return WeeklyCard(day=today, plan=schedule.path.name, through=None, weeks=())
+    workouts = daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest)
+    return WeeklyCard(
+        day=today,
+        plan=schedule.path.name,
+        through=through,
+        weeks=review_weeks(schedule, workouts, min(today, through)),
+    )

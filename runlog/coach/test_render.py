@@ -14,6 +14,7 @@ from runlog.analyze.records import RecordEvent
 from runlog.coach import render
 from runlog.coach.daily import EffortLine, Guidance, LastCard, TodayCard
 from runlog.coach.limiters import LimiterCard, LimiterFinding
+from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
 from runlog.domain import RaceGoal
 from runlog.plan.grading import FinishGrade, RepGrade, SessionGrade, SteadyGrade
 from runlog.plan.progress import WorkoutDetail
@@ -292,6 +293,82 @@ def test_render_last_grades_nothing_on_a_rest_day() -> None:
     rest = replace(_session(), kind="Rest", description="Full rest", is_rest=True)
     lines = render.render_last(_last_card(rest, None)).splitlines()
     assert lines[3:-1] == ["Plan        Rest (Jul 16): Full rest"]
+
+
+def test_render_weekly_shows_what_came_of_every_session() -> None:
+    reps = RepGrade(
+        planned=2,
+        full=2,
+        paces=(300.0, 302.0),
+        pace_s_per_km=301.0,
+        pace_verdict="IN BAND",
+        peak_hr=176.0,
+        hr_verdict="IN BAND",
+    )
+    tempo = replace(_session(), description="2×[12 min T · 90 s jog] · ~40 min")
+    moved = replace(_LONG_RUN, day=date(2026, 7, 13), description="35 min")
+    extra = replace(_detail(), day=date(2026, 7, 18), avg_hr=None)
+    week = WeekReview(
+        monday=date(2026, 7, 13),
+        sessions=(
+            SessionReview(
+                session=moved,
+                status="MOVED",
+                run=replace(_detail(), day=date(2026, 7, 17), moving_s=2100),
+                grade=replace(_STEADY, finish=None),
+            ),
+            SessionReview(session=tempo, status="DONE", run=_detail(), grade=reps),
+            SessionReview(
+                session=replace(tempo, day=date(2026, 7, 14)),
+                status="MISSED",
+                run=None,
+                grade=None,
+            ),
+            SessionReview(
+                session=replace(_LONG_RUN, day=date(2026, 7, 19)),
+                status="OPEN",
+                run=None,
+                grade=None,
+            ),
+        ),
+        runs=(_detail(), replace(_detail(), moving_s=2100), extra),
+        unplanned=(extra,),
+    )
+    card = WeeklyCard(
+        day=date(2026, 7, 19), plan="p.md", through=date(2026, 7, 18), weeks=(week,)
+    )
+    assert render.render_weekly(card).splitlines() == [
+        "WEEKLY REVIEW — Sun 2026-07-19 · data through Sat 18 Jul",
+        "",
+        "WEEK OF 13 Jul · 2 of 4 sessions · 21.3 km · 1:47:24 (plan 3:40:00)",
+        "Mon 13 Jul  Long · MOVED to Fri 17 Jul · 7.1 km · 35:00 (plan 35:00)",
+        "  pace      5:30-6:10/km → 6:30  SLOWER (fine, HR leads)",
+        "  hr        ≤150 (Z2) → avg 145, peak 152  UNDER CAP ON AVERAGE",
+        "Thu 16 Jul  Tempo · DONE · 7.1 km · 36:12 (plan 40:00)",
+        "  reps      2 of 2 · 5:00 5:02",
+        "  pace      4:55-5:09/km → 5:01  IN BAND",
+        "  hr        172-179 → peak 176  IN BAND",
+        "Tue 14 Jul  Tempo · MISSED",
+        "Sun 19 Jul  Long · TO DO · 1:45; last 15 min @ Marathon 4:55-5:10/km",
+        "            5:30-6:10/km · HR ≤150 (Z2)",
+        "Also ran    Sat 18 Jul · 7.1 km · 36:12 · 5:06/km",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("through", "expected"),
+    [
+        (None, "Nothing to review: no runs in the database yet."),
+        (
+            date(2026, 7, 18),
+            "WEEKLY REVIEW — Sun 2026-07-19 · data through Sat 18 Jul\n"
+            "p.md has no dated sessions for these weeks.",
+        ),
+    ],
+)
+def test_render_weekly_without_a_week(through: date | None, expected: str) -> None:
+    card = WeeklyCard(day=date(2026, 7, 19), plan="p.md", through=through, weeks=())
+    assert render.render_weekly(card) == expected
 
 
 def test_render_limiters_full_card() -> None:

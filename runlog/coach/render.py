@@ -9,9 +9,13 @@ from runlog.analyze import forecast
 from runlog.plan.grading import RepGrade, SteadyGrade
 
 if TYPE_CHECKING:
+    from datetime import date
+
     from runlog.coach.daily import LastCard, TodayCard
     from runlog.coach.limiters import LimiterCard
+    from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
     from runlog.plan.grading import FinishGrade, SessionGrade
+    from runlog.plan.progress import WorkoutDetail
     from runlog.plan.schedule import PlannedSession
 
 _LABEL = 11  # label column width; values begin one space past it
@@ -201,6 +205,66 @@ def render_last(card: LastCard) -> str:
             else:
                 parts.append(f"{e.kind} {_clock(e.seconds)}")
         lines.append(_row("Efforts", " · ".join(parts)))
+    return "\n".join(lines)
+
+
+def _date(day: date) -> str:
+    return f"{day:%a %-d %b}"
+
+
+def _session_rows(review: SessionReview) -> list[str]:
+    session, run = review.session, review.run
+    label = _date(session.day)
+    if run is None:
+        if review.status == "MISSED":
+            return [_row(label, f"{session.kind} · MISSED")]
+        return [
+            _row(label, f"{session.kind} · TO DO · {session.description}"),
+            _row("", f"{session.pace_text} · HR {session.hr_text}"),
+        ]
+    moved = f"MOVED to {_date(run.day)}" if review.status == "MOVED" else review.status
+    planned = f" (plan {_clock(session.minutes * 60)})" if session.minutes else ""
+    ran = f"{run.distance_km:.1f} km · {_clock(run.moving_s)}{planned}"
+    return [
+        _row(label, f"{session.kind} · {moved} · {ran}"),
+        *_grade_rows(session, review.grade),
+    ]
+
+
+def _unplanned_row(run: WorkoutDetail) -> str:
+    hr = f" · HR {run.avg_hr:.0f}" if run.avg_hr is not None else ""
+    return _row(
+        "Also ran",
+        f"{_date(run.day)} · {run.distance_km:.1f} km · {_clock(run.moving_s)} · "
+        f"{_pace(run.avg_pace_s_per_km)}/km{hr}",
+    )
+
+
+def _week_rows(week: WeekReview) -> list[str]:
+    done = sum(1 for review in week.sessions if review.run is not None)
+    km = sum(run.distance_km or 0.0 for run in week.runs)
+    ran_s = sum(run.moving_s or 0 for run in week.runs)
+    minutes = [review.session.minutes for review in week.sessions]
+    known = [length for length in minutes if length is not None]
+    planned = f" (plan {_clock(sum(known) * 60)})" if len(known) == len(minutes) else ""
+    return [
+        f"WEEK OF {week.monday:%-d %b} · {done} of {len(week.sessions)} sessions · "
+        f"{km:.1f} km · {_clock(ran_s)}{planned}",
+        *(row for review in week.sessions for row in _session_rows(review)),
+        *(_unplanned_row(run) for run in week.unplanned),
+    ]
+
+
+def render_weekly(card: WeeklyCard) -> str:
+    if card.through is None:
+        return "Nothing to review: no runs in the database yet."
+    lines = [
+        f"WEEKLY REVIEW — {card.day:%a %Y-%m-%d} · data through {_date(card.through)}"
+    ]
+    if not card.weeks:
+        lines.append(f"{card.plan} has no dated sessions for these weeks.")
+    for week in card.weeks:
+        lines += ["", *_week_rows(week)]
     return "\n".join(lines)
 
 

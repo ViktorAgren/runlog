@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import argparse
-from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -50,6 +49,18 @@ def test_cli_pipeline_imports_and_reports(
     )
 
 
+def _record_report(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """Replace the slow report build; returns the arguments it is called with."""
+    captured: dict[str, object] = {}
+
+    def fake_run(db_path: Path, out_dir: Path, **kwargs: object) -> SimpleNamespace:
+        captured.update(kwargs)
+        return SimpleNamespace(report_html=out_dir / "report.html")
+
+    monkeypatch.setattr("runlog.analyze.report.run", fake_run)
+    return captured
+
+
 def _no_strava_creds() -> None:
     raise RuntimeError("no credentials")
 
@@ -89,13 +100,7 @@ def test_cli_sync_report_passes_athlete_hr_config(
         'hr_max = 193\nhr_rest = 43\nsex = "male"\n'
         "height_cm = 178\nbirth_date = 1999-06-07\n"
     )
-    captured: dict[str, object] = {}
-
-    def fake_run(db_path: Path, out_dir: Path, **kwargs: object) -> SimpleNamespace:
-        captured.update(kwargs)
-        return SimpleNamespace(report_html=out_dir / "index.html")
-
-    monkeypatch.setattr("runlog.analyze.report.run", fake_run)
+    captured = _record_report(monkeypatch)
 
     assert main(["db", "init"]) == 0
     code = main(["sync", "--report"])
@@ -145,59 +150,57 @@ def test_cli_plan_ongoing_and_dated_dry_run(
     assert "RACE DATE: 2026-12-01" in capsys.readouterr().out
 
 
-def _write_plan(plans_dir: Path) -> None:
-    plans_dir.mkdir(parents=True)
-    (plans_dir / "plan-10k-ongoing-2026-11-16.md").write_text(
-        "# Training plan — 10k\n"
-        "block start 2026-11-16\n\n"
-        "| Date | Day | Type | Pace | HR | Session |\n"
-        "| --- | --- | --- | --- | --- | --- |\n"
-        "| Nov 16 | Mon | Easy | 5:40/km | 133-148 | 8 km |\n"
-        "| Nov 18 | Wed | Intervals | 4:00/km | 178-193 | 4x3min |\n"
-    )
-
-
-def _recording(
-    calls: dict[str, argparse.Namespace], key: str
-) -> Callable[[argparse.Namespace], int]:
-    def handler(args: argparse.Namespace) -> int:
-        calls[key] = args
-        return 0
-
-    return handler
-
-
-def test_cli_weekly_chains_sync_then_resolves_plan_review(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_cli_weekly_imports_reviews_and_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     data_dir = tmp_path / "data"
+    plans, folder = data_dir / "plans", tmp_path / "Downloads"
+    plans.mkdir(parents=True)
+    folder.mkdir()
     monkeypatch.setenv("RUNLOG_DATA_DIR", str(data_dir))
-    _write_plan(data_dir / "plans")
-    calls: dict[str, argparse.Namespace] = {}
-    monkeypatch.setattr("runlog.cli._cmd_sync", _recording(calls, "sync"))
-    monkeypatch.setattr("runlog.cli._cmd_plan_review", _recording(calls, "review"))
-
-    code = main(["weekly"])
-
-    assert (code, calls["sync"].report, calls["review"].start) == (
-        0,
-        True,
-        "2026-11-16",
+    (data_dir / "athlete.toml").write_text("analysis_since = 2026-04-15\n")
+    (plans / "plan.md").write_text(
+        "# Plan 2026-06-01\n"
+        "| Jun 2 | Tue | Easy | 3:55–4:05/km | ≤155 | 20 min |\n"
+        "| Jun 3 | Wed | Easy | 3:55–4:05/km | ≤155 | 30 min |\n"
     )
-    assert str(calls["review"].plan).endswith("plan-10k-ongoing-2026-11-16.md")
+    _build_archive(folder / "export_1.zip")
+    _build_export(folder / "export.zip")
+    captured = _record_report(monkeypatch)
+
+    code = main(["weekly", "--downloads", str(folder)])
+
+    out = capsys.readouterr().out
+    conn = store.connect(data_dir / "runlog.db")
+    counts = store.table_counts(conn)
+    assert (
+        code,
+        counts["activities:strava"],
+        counts["activities:apple_health"],
+        captured["since"],
+    ) == (0, 2, 1, date(2026, 4, 15))
+    assert "Strava: importing export_1.zip, saved " in out
+    assert "Apple: importing export.zip, saved " in out
+    assert "Tue 2 Jun   Easy · DONE · 5.0 km · 20:00 (plan 20:00)" in out
+    assert "Wed 3 Jun   Easy · TO DO · 30 min" in out
+    assert out.endswith(f"Report: {data_dir / 'reports' / 'report.html'}\n")
 
 
-def test_cli_weekly_no_review_stops_after_sync(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_cli_weekly_without_exports_or_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "data"))
-    calls: dict[str, argparse.Namespace] = {}
-    monkeypatch.setattr("runlog.cli._cmd_sync", _recording(calls, "sync"))
-    monkeypatch.setattr("runlog.cli._cmd_plan_review", _recording(calls, "review"))
+    _record_report(monkeypatch)
 
-    code = main(["weekly", "--no-review"])
+    code = main(["weekly", "--downloads", str(tmp_path)])
 
-    assert (code, "sync" in calls, "review" in calls) == (0, True, False)
+    assert code == 0
+    assert capsys.readouterr().out.splitlines()[:4] == [
+        f"Strava: no export in {tmp_path}, using what is already imported.",
+        f"Apple: no export in {tmp_path}, using what is already imported.",
+        "",
+        "No plan in data/plans to review the week against.",
+    ]
 
 
 def test_cli_today_and_last_on_empty_db(
