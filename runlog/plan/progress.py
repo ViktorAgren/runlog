@@ -172,7 +172,7 @@ def _classify(zones: tuple[float, float, float] | None) -> str:
     return "Moderate"
 
 
-def _laps(
+def lap_splits(
     conn: sqlite3.Connection, run: Run, stream: list[streams.StreamSample]
 ) -> tuple[LapSplit, ...]:
     """Stored lap splits for a run with at least two laps.
@@ -352,7 +352,7 @@ def workout_detail(
     zones = _zone_pcts(stream, hr_max, hr_rest) if stream else None
     pacing = streams.pacing_stats(stream) if stream else None
     climb = streams.climb_stats(stream) if stream else None
-    laps = _laps(conn, run, stream)
+    laps = lap_splits(conn, run, stream)
     rep_hr_drift, rep_pace_cv = _rep_set_stats(laps)
     return WorkoutDetail(
         day=run.start.date(),
