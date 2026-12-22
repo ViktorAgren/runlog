@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -266,6 +267,20 @@ def test_finish_reads_the_faster_closing_stretch(
     description: str, expected: schedule.Finish | None
 ) -> None:
     assert _session(description).finish == expected
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        ("1:45; last 15 min @ Marathon 4:55–5:10/km (11.6–12.2 km/h, Z3)", "1:45"),
+        ("1:30 relaxed — no hard finish", "1:30 relaxed — no hard finish"),
+    ],
+)
+def test_without_finish_keeps_the_length_of_the_run(
+    description: str, expected: str
+) -> None:
+    session = _session(description)
+    assert session.without_finish() == replace(session, description=expected)
 
 
 @pytest.mark.parametrize(

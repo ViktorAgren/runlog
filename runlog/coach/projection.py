@@ -310,6 +310,12 @@ def what_if(projection: Projection, extra: float, lost_week: date | None) -> Out
     )
 
 
+def session_loads(schedule: PlanSchedule, projection: Projection) -> dict[date, float]:
+    """What each session of the plan adds, going by recent ones of its kind."""
+    rates = _load_per_minute(projection.done, projection.past[-1].day)
+    return {day.day: day.load for day in _dated_days(schedule, rates) or ()}
+
+
 def _fitness_sentence(projection: Projection) -> str:
     now, race = projection.past[-1].fitness, projection.race_morning
     peak = max(projection.weeks, key=lambda week: week.fitness)

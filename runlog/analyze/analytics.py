@@ -49,7 +49,7 @@ def trimp_coefficients(sex: Sex | None) -> tuple[float, float]:
     return _TRIMP_COEFFS.get(sex or "male", _TRIMP_COEFFS["male"])
 
 
-_CTL_DAYS = 42  # "Fitness" time constant
+CTL_DAYS = 42  # "Fitness" time constant
 _ATL_DAYS = 7  # "Fatigue" time constant
 # A run recorded without HR takes the load rate of this many runs nearest to it
 # in pace, from within one fitness time constant: HR at a given pace drifts.
@@ -163,7 +163,7 @@ def _estimated_trimp(run: Run, scored: Sequence[tuple[Run, float]]) -> float | N
         for other, score in scored
         if other.avg_pace_s_per_km is not None
         and other.moving_s
-        and abs((other.start.date() - run.start.date()).days) <= _CTL_DAYS
+        and abs((other.start.date() - run.start.date()).days) <= CTL_DAYS
     ]
     if not rates:
         return None
@@ -228,7 +228,7 @@ def performance_management(
     points: list[PmcPoint] = []
     for day, load in fill_daily(daily, through):
         form = ctl - atl  # form reflects balance *before* today's load
-        ctl += (load - ctl) / _CTL_DAYS
+        ctl += (load - ctl) / CTL_DAYS
         atl += (load - atl) / _ATL_DAYS
         points.append(PmcPoint(day=day, fitness=ctl, fatigue=atl, form=form))
     return points

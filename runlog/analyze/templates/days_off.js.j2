@@ -1,0 +1,212 @@
+/* Fits the plan around days without running. Data in, data out: the page draws what comes
+   back, and test_days_off_script.py reads it. */
+
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const FULL_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/* Dates travel as "2026-07-14", which also sorts and compares as text. */
+const toDate = iso => new Date(`${iso}T12:00:00`);
+const toIso = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+  .map(part => String(part).padStart(2, '0')).join('-');
+const addDays = (iso, count) => {
+  const date = toDate(iso);
+  date.setDate(date.getDate() + count);
+  return toIso(date);
+};
+const daysBetween = (from, to) => Math.round((toDate(to) - toDate(from)) / 864e5);
+const weekday = iso => (toDate(iso).getDay() + 6) % 7;
+const shortDate = iso => `${toDate(iso).getDate()} ${MONTHS[toDate(iso).getMonth()]}`;
+const longDate = iso => `${WEEKDAYS[weekday(iso)]} ${shortDate(iso)}`;
+
+const NOUNS = {
+  'Recovery': 'recovery jog', 'Easy': 'easy run', 'Long run': 'long run', 'Threshold': 'threshold session',
+  'VO2': 'VO2 session', 'Goal pace': 'goal-pace session', 'Speed': 'speed session', 'Test': 'test',
+};
+const nounOf = day => `${FULL_DAYS[weekday(day.session.day)]}’s ${NOUNS[day.kind]}`;
+const listed = parts => parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+
+const inHours = minutes => `${Math.floor(Math.round(minutes) / 60)}:${String(Math.round(minutes) % 60).padStart(2, '0')}`;
+const insteadOf = ({ minutes, day }) => day.minutes < 90
+  ? `${minutes} instead of ${day.minutes} min` : `${inHours(minutes)} instead of ${inHours(day.minutes)} h`;
+
+/* What can give way to a load that is too high, in this order. The hard sessions stay whole. */
+const GIVES_WAY = ['Easy', 'Recovery', 'Long run'];
+
+/* A quarter of an hour less at a time, down to half an hour or, for a long run, an hour. */
+function shorterThan(minutes, kind) {
+  const lengths = [];
+  for (let next = minutes - 15; next >= (kind === 'Long run' ? 60 : 30); next -= 15) lengths.push(next);
+  return lengths.length ? lengths : [0];
+}
+
+function skipLines(skipped, goal) {
+  const others = skipped.filter(day => day !== goal), said = [];
+  if (others.length > 3) said.push(`Skip the other ${others.length} runs.`);  // too many to name
+  else if (others.length) {
+    const isRest = goal && !skipped.includes(goal) && others.every(day => day.session.day < goal.session.day);
+    said.push(`Skip ${listed(others.map(nounOf))}.${isRest ? ` This close to the ${goal.kind.toLowerCase()}, rest does more for you than making it up.` : ''}`);
+  }
+  if (skipped.includes(goal)) said.push(`There is no good day left for the ${goal.title}. It sets your next speeds, so run it on the first weekend you can.`);
+  return said;
+}
+
+/* Every week of the plan with its runs on the days they are run on, how long it takes, and
+   in a few sentences what changed. `out` has the days without running. */
+function fitWeeks(page, today, out) {
+  const flex = page.days_off, days = page.weeks.flatMap(week => week.days).filter(Boolean);
+  const ranOn = new Set(days.filter(day => day.run).map(day => day.run.moved_to || day.session.day));
+  /* The first day that can still change: today, until it has its run. */
+  const firstOpen = ranOn.has(today) ? addDays(today, 1) : today;
+  /* A session the exports should have a run for by now. */
+  const isMissing = day => Boolean(day) && !day.session.is_rest && !day.run
+    && day.session.day < firstOpen && day.session.day <= page.through;
+
+  /* A week's sessions on the days there are, from the table runlog worked out for it. */
+  function arrange(week) {
+    const dates = WEEKDAYS.map((_, index) => addDays(week.monday, index)), table = flex?.tables[week.shape];
+    const canMove = Boolean(table) && firstOpen <= dates[6];
+    const lost = dates.map((iso, index) => out.has(iso) && !ranOn.has(iso) || isMissing(week.days[index]));
+    const mask = lost.reduce((sum, isLost, index) => sum + (isLost ? 2 ** index : 0), 0);
+    const code = canMove && mask ? table[Math.max(0, daysBetween(dates[0], firstOpen))][mask] : null;
+    const slots = dates.map((iso, index) => {
+      const own = week.days[index], planned = !code ? own : code[index] === '.' ? null : week.days[code[index]];
+      const isEased = Boolean(code?.endsWith('e') && planned?.eased && !planned.run);
+      return {
+        iso,
+        day: isEased ? { ...planned.eased, status: planned.status } : planned,
+        load: planned?.load || 0,
+        fullLoad: planned?.load || 0,
+        minutes: planned?.minutes || 0,
+        isEased,
+        isOut: Boolean(code) && lost[index] && !planned,
+        isFixed: Boolean(own?.session.is_race) || (iso < firstOpen && iso <= page.through),
+      };
+    });
+    const kept = new Set(slots.map(slot => slot.day?.session.day));
+    const skipped = week.days.filter(day => day && !day.session.is_rest && !kept.has(day.session.day));
+    return { week, slots, skipped, canMove, isChanged: Boolean(code) };
+  }
+
+  const weeks = page.weeks.map(arrange), everySlot = weeks.flatMap(each => each.slots);
+
+  /* Load by day: the runs that are done, and the ones ahead as long as they are now.
+     The runs in `full` count at their planned length. */
+  function loadsWith(full) {
+    const loads = new Map(Object.entries(flex.loads));
+    for (const slot of everySlot) {
+      if (slot.iso > page.through) loads.set(slot.iso, (loads.get(slot.iso) || 0) + (full.includes(slot) ? slot.fullLoad : slot.load));
+    }
+    return loads;
+  }
+
+  /* The load ratio on a day, the last seven days' load to the last 28 days', and how much
+     load has to go from those seven days to bring it down to the limit. */
+  function ratioOn(iso, loads) {
+    const total = length => Array.from({ length }, (_, back) => loads.get(addDays(iso, -back)) || 0).reduce((sum, load) => sum + load);
+    const week = 4 * total(7), month = total(28);
+    return { iso, ratio: Math.round(100 * week / month) / 100, tooMuch: (week - flex.limit * month) / (4 - flex.limit) };
+  }
+
+  const ahead = flex ? Array.from({ length: Math.max(0, daysBetween(firstOpen, flex.race_eve) + 1) }, (_, index) => addDays(firstOpen, index)) : [];
+  const ratiosWith = full => {
+    const loads = loadsWith(full);
+    return ahead.map(iso => ratioOn(iso, loads));
+  };
+
+  /* The runs up to a day that can give way, the first to go first. */
+  function canGiveWay(iso, loads) {
+    const isFirstBack = slot => !loads.get(addDays(slot.iso, -1));
+    return everySlot
+      .filter(slot => slot.iso >= firstOpen && slot.iso <= iso && slot.iso > addDays(iso, -7) && loads.get(slot.iso) && GIVES_WAY.includes(slot.day?.kind))
+      .reverse()
+      .sort((one, other) => isFirstBack(one) - isFirstBack(other) || GIVES_WAY.indexOf(one.day.kind) - GIVES_WAY.indexOf(other.day.kind));
+  }
+
+  /* Runs move closer together around a day that is out, and a break leaves less to build on.
+     Where a day goes over the limit, just enough running goes from the week up to it. After a
+     longer break that would take more than three runs: then the weeks need a new plan instead,
+     and the days that go over the limit come back. */
+  function makeRoom() {
+    const loads = loadsWith([]), kept = new Map();
+    for (const iso of ahead) {
+      let { ratio, tooMuch } = ratioOn(iso, loads);
+      if (ratio <= flex.limit) continue;
+      for (const slot of canGiveWay(iso, loads)) {
+        if (tooMuch <= 0) break;
+        const rate = slot.load / slot.minutes, load = loads.get(slot.iso);
+        const lengths = shorterThan(Math.round(load / rate), slot.day.kind);
+        const minutes = lengths.find(length => load - length * rate >= tooMuch) ?? lengths.at(-1);
+        tooMuch -= load - minutes * rate;
+        loads.set(slot.iso, minutes * rate);
+        kept.set(slot, minutes);
+      }
+      if (tooMuch > 0 || kept.size > 3) return { over: ratiosWith([]).filter(day => day.ratio > flex.limit), shorter: [] };
+    }
+    for (const [slot, minutes] of kept) {
+      Object.assign(slot, { minutes, load: loads.get(slot.iso), isShorter: true }, minutes ? {} : { instead: slot.day, day: null });
+    }
+    return { over: [], shorter: everySlot.filter(slot => slot.isShorter) };
+  }
+
+  const relief = flex ? makeRoom() : { over: [], shorter: [] };
+
+  /* What a week has to change for the load. After days off that can also be in the weeks that
+     follow: the ratio looks 28 days back, so until 34 days after the week's Monday. */
+  function reliefLines({ week, isChanged }) {
+    const inReach = ({ iso }) => iso >= week.monday && iso < addDays(week.monday, isChanged ? 34 : 7);
+    const shorter = relief.shorter.filter(inReach), over = relief.over.filter(inReach);
+    if (!shorter.length && !over.length) return [];
+    const { iso, ratio } = (shorter.length ? ratiosWith(shorter) : over).reduce((one, other) => other.ratio > one.ratio ? other : one);
+    const peak = `your load ratio would reach ${ratio.toFixed(2)} on ${longDate(iso)}, over the ${flex.limit} limit`;
+    if (shorter.length) {
+      const changes = listed(shorter.map(slot => slot.instead
+        ? `rest on ${longDate(slot.iso)} instead of the ${NOUNS[slot.instead.kind]}`
+        : `run ${insteadOf(slot)} on ${longDate(slot.iso)}`));
+      return [`${changes.replace(/^./, first => first.toUpperCase())}. Otherwise ${peak}.`];
+    }
+    return [isChanged
+      ? `Back at full training after this many days off, ${peak}. Moving runs can’t fix that, so have the weeks after planned again.`
+      : `As planned, ${peak}. Have this week planned again first.`];
+  }
+
+  /* Fitness on race morning, with every run where it is now and as long as it is now. */
+  function fitnessLine() {
+    const left = (iso, load) => iso <= page.through || iso > flex.race_eve ? 0
+      : load / flex.memory_days * (1 - 1 / flex.memory_days) ** daysBetween(iso, flex.race_eve);
+    const total = loads => loads.reduce((sum, [iso, load]) => sum + left(iso, load), 0);
+    const change = total(everySlot.map(({ iso, load }) => [iso, load])) - total(days.map(day => [day.session.day, day.load || 0]));
+    const planned = flex.fitness.toFixed(1), now = (flex.fitness + change).toFixed(1);
+    if (now === planned) return `Your fitness on race day stays at ${planned}.`;
+    return Number(now) > Number(planned)
+      ? `That takes your fitness on race day from ${planned} to ${now}.`
+      : `Your fitness on race day: ${now} instead of ${planned}.`;
+  }
+
+  function explain(each) {
+    const { week, slots, skipped, isChanged } = each, relieved = reliefLines(each), said = [];
+    if (!isChanged && !relieved.length) return null;
+    const runs = week.days.filter(day => day && !day.session.is_rest), left = runs.length - skipped.length;
+    const moved = slots.filter(({ iso, day }) => day && !day.run && day.session.day !== iso);
+    const goal = runs.find(day => ['Test', 'Race'].includes(day.kind));
+    if (moved.length) said.push(`${listed(moved.map(({ iso, day }, index) => `${nounOf(day)} ${index ? '' : 'moves '}to ${FULL_DAYS[weekday(iso)]}`))}.`);
+    if (slots.some(slot => slot.isEased)) said.push('The long run follows a hard day, so keep it easy to the end.');
+    if (left || skipped.includes(goal)) said.push(...skipLines(skipped, goal));
+    said.push(...relieved);
+    if (left && !said.length) {
+      return slots.some(slot => slot.isOut && slot.iso >= today) ? { title: 'Nothing changes', said: ['There is no run on that day.'] } : null;
+    }
+    if (isChanged && !goal?.session.is_race) said.push(fitnessLine());  // rest before the race costs nothing real
+    const fits = left - slots.filter(slot => slot.instead).length;
+    let title = fits === runs.length ? `All ${runs.length} runs still fit` : `${fits} of ${runs.length} runs fit`;
+    if (!left) title = 'A week without running';
+    else if (!isChanged) title = relief.shorter.length ? 'A little less this week' : 'Too much after your days off';
+    return { title, said };
+  }
+
+  return weeks.map(each => {
+    const isPlanned = !each.isChanged && !each.slots.some(slot => slot.isShorter);
+    const hours = isPlanned ? each.week.hours : inHours(each.slots.reduce((sum, slot) => sum + slot.minutes, 0));
+    return { ...each, hours, change: explain(each) };
+  });
+}
