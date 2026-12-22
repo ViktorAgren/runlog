@@ -100,6 +100,19 @@ def test_build_road_holds_a_test_against_the_line_without_hindsight() -> None:
     ) == ([_AUGUST], 2598.9, 2526, 24)
 
 
+def test_build_road_keeps_the_line_whatever_the_next_test_shows() -> None:
+    # So much better, so soon, that June's run would no longer count as a test.
+    tested = date(2026, 6, 29)
+    built = _road((_JUNE, 5000.0, 1250), (tested, 10000.0, 2460), today=_JULY)
+    assert built is not None
+    assert (
+        built.line.start.effort.when,
+        [past.test.effort.when for past in built.past],
+        round(built.past[-1].needed_s or 0, 1),
+        built.standing,
+    ) == (_JUNE, [_JUNE, tested], 2530.3, "ON TRACK")
+
+
 @pytest.mark.parametrize(
     ("tests", "plan"),
     [

@@ -134,16 +134,14 @@ def _same_speed(
     )
 
 
-def _line(schedule: PlanSchedule, tests: Sequence[RaceTest]) -> Line | None:
-    goal = schedule.race_goal
-    if goal is None or goal.target_s is None:
+def _line(goal: RaceGoal, before: Sequence[RaceTest]) -> Line | None:
+    if goal.target_s is None or not before:
         return None
     target_vdot = race.vdot(goal.distance_m, goal.target_s)
-    earlier = [t for t in tests if t.effort.when < schedule.sessions[0].day]
-    if target_vdot is None or not earlier:
+    if target_vdot is None:
         return None
     return Line(
-        start=earlier[-1],
+        start=before[-1],
         race_day=goal.day,
         distance_m=goal.distance_m,
         target_s=goal.target_s,
@@ -161,10 +159,18 @@ def build_road(
 
     None unless the race has a goal time and a test from before the plan began.
     """
-    tests = race.race_tests(conn, runs)
-    line = _line(schedule, tests)
+    goal = schedule.race_goal
+    if goal is None:
+        return None
+    began = schedule.sessions[0].day
+    # Only from the runs before the plan: a much better test soon after would stop the
+    # start from counting as one, and the line would move with the result it judges.
+    before = race.race_tests(conn, [run for run in runs if run.start.date() < began])
+    line = _line(goal, before)
     if line is None:
         return None
+    since = [t for t in race.race_tests(conn, runs) if t.effort.when >= began]
+    tests = [*before, *since]
     past = tuple(
         PastTest(
             test=test,
