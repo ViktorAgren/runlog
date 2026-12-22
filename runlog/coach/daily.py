@@ -22,7 +22,7 @@ from runlog.analyze import (
     streams,
 )
 from runlog.db import queries
-from runlog.plan import progress
+from runlog.plan import adherence, grading, progress
 
 if TYPE_CHECKING:
     import sqlite3
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from runlog.analyze.readiness import ReadinessDay
     from runlog.analyze.records import RecordEvent
     from runlog.config import Sex
+    from runlog.plan.grading import SessionGrade
     from runlog.plan.progress import WorkoutDetail
     from runlog.plan.schedule import PlannedSession, PlanSchedule
 
@@ -60,15 +61,9 @@ class TodayCard:
     session: PlannedSession | None
     guidance: Guidance
     forecast: RaceForecast | None
+    load_through: date | None  # last day the load figures (tsb, acwr) know about
     fresh_records: tuple[RecordEvent, ...]
     standing_records: tuple[RecordEvent, ...]  # current all-time bests
-
-
-@dataclass(frozen=True)
-class SessionComparison:
-    session: PlannedSession
-    pace_verdict: str | None  # "IN BAND" | "FAST OF BAND" | "SLOW OF BAND"
-    hr_verdict: str | None  # "IN BAND" | "ABOVE BAND" | "BELOW BAND"
 
 
 @dataclass(frozen=True)
@@ -85,7 +80,8 @@ class EffortLine:
 class LastCard:
     detail: WorkoutDetail
     km_splits: tuple[float, ...]
-    comparison: SessionComparison | None
+    session: PlannedSession | None  # what the run did, else what its day asked for
+    grade: SessionGrade | None  # None also when the laps can't show the session
     efforts: tuple[EffortLine, ...]
 
 
@@ -156,6 +152,32 @@ def _resolve_hr_max(
     return metrics.estimated_hr_max(samples)
 
 
+def plan_workouts(
+    conn: sqlite3.Connection,
+    schedule: PlanSchedule,
+    runs: Sequence[Run],
+    hr_max: float | None,
+    hr_rest: float | None,
+) -> list[WorkoutDetail]:
+    """Every run since the plan's first session, in the detail grading needs."""
+    hr_max_value = _resolve_hr_max(conn, runs, hr_max)
+    hr_rest_value = hr_rest if hr_rest is not None else metrics.resting_hr_median(conn)
+    return [
+        progress.workout_detail(conn, run, hr_max_value, hr_rest_value)
+        for run in runs
+        if schedule.sessions and run.start.date() >= schedule.sessions[0].day
+    ]
+
+
+def _session_done(
+    schedule: PlanSchedule, workouts: Sequence[WorkoutDetail], run: WorkoutDetail
+) -> PlannedSession | None:
+    """The session a run did, which need not be the one planned for its day."""
+    due = [session for session in schedule.sessions if session.day <= run.day]
+    done = adherence.match_runs(due, workouts)
+    return next((session for session in due if done.get(session.day) == run), None)
+
+
 def build_today(
     conn: sqlite3.Connection,
     schedule: PlanSchedule | None,
@@ -186,9 +208,10 @@ def build_today(
     trimp_pctile = (
         _percentile(yesterday_trimp, window) if yesterday_trimp is not None else None
     )
-    pmc = analytics.performance_management(daily)
-    tsb = round(pmc[-1].form, 1) if pmc else None
-    acwr_series = analytics.acwr_series(daily)
+    known = queries.health_data_through(conn)
+    pmc = analytics.performance_management(daily, known)
+    tsb = round(pmc[-1].next_form, 1) if pmc else None
+    acwr_series = analytics.acwr_series(daily, known)
     acwr = acwr_series[-1][1] if acwr_series else None
 
     session = schedule.session_on(today) if schedule else None
@@ -201,13 +224,7 @@ def build_today(
         planned_rest=session.is_rest if session else False,
     )
 
-    race_forecast = None
-    if schedule is not None and schedule.race is not None:
-        distance_m = schedule.race_distance_m
-        if distance_m is not None:
-            race_forecast = forecast.race_forecast(
-                conn, runs, schedule.race.day, distance_m, today
-            )
+    goal = schedule.race_goal if schedule else None
 
     timeline = records.records_timeline(conn, runs)
     fresh = records.new_records(timeline, today - timedelta(days=_FRESH_RECORD_DAYS))
@@ -222,46 +239,12 @@ def build_today(
         acwr=acwr,
         session=session,
         guidance=guidance,
-        forecast=race_forecast,
+        forecast=forecast.race_forecast(conn, runs, goal, today) if goal else None,
+        load_through=pmc[-1].day if pmc else None,
         fresh_records=tuple(fresh),
         standing_records=tuple(
             standing[k] for k in ("1k", "5k", "10k") if k in standing
         ),
-    )
-
-
-def compare_session(
-    detail: WorkoutDetail, session: PlannedSession
-) -> SessionComparison:
-    """Grade a run's average pace and HR against the planned bands."""
-    pace_verdict = None
-    if (
-        session.pace_low_s is not None
-        and session.pace_high_s is not None
-        and detail.avg_pace_s_per_km is not None
-    ):
-        pace = detail.avg_pace_s_per_km
-        if pace < session.pace_low_s:
-            pace_verdict = "FAST OF BAND"
-        elif pace > session.pace_high_s:
-            pace_verdict = "SLOW OF BAND"
-        else:
-            pace_verdict = "IN BAND"
-    hr_verdict = None
-    if (
-        session.hr_low is not None
-        and session.hr_high is not None
-        and detail.avg_hr is not None
-    ):
-        hr = detail.avg_hr
-        if hr > session.hr_high:
-            hr_verdict = "ABOVE BAND"
-        elif hr < session.hr_low:
-            hr_verdict = "BELOW BAND"
-        else:
-            hr_verdict = "IN BAND"
-    return SessionComparison(
-        session=session, pace_verdict=pace_verdict, hr_verdict=hr_verdict
     )
 
 
@@ -284,11 +267,12 @@ def build_last(
         streams.km_split_paces(streams.full_stream(conn, run.activity_id))
     )
 
-    comparison = None
+    session = grade = None
     if schedule is not None:
-        session = schedule.session_on(run.start.date())
-        if session is not None:
-            comparison = compare_session(detail, session)
+        workouts = plan_workouts(conn, schedule, runs, hr_max, hr_rest)
+        session = _session_done(schedule, workouts, detail)
+        grade = grading.grade(session, detail) if session else None
+        session = session or schedule.session_on(detail.day)
 
     timeline = records.records_timeline(conn, runs)
     fresh_kinds = {e.kind for e in records.new_records(timeline, run.start.date())}
@@ -315,6 +299,7 @@ def build_last(
     return LastCard(
         detail=detail,
         km_splits=km_splits,
-        comparison=comparison,
+        session=session,
+        grade=grade,
         efforts=tuple(efforts),
     )

@@ -11,12 +11,19 @@ from __future__ import annotations
 
 import math
 import statistics
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from matplotlib.ticker import FixedLocator, FuncFormatter, NullLocator
+from matplotlib.ticker import (
+    FixedLocator,
+    FuncFormatter,
+    MultipleLocator,
+    NullLocator,
+)
 
 from runlog.analyze import stats, style
+from runlog.analyze.analytics import linear_trend
 from runlog.analyze.style import (
     ACCENT,
     BAD,
@@ -31,7 +38,7 @@ from runlog.analyze.style import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from datetime import date, datetime
     from pathlib import Path
 
@@ -61,6 +68,9 @@ if TYPE_CHECKING:
     from runlog.analyze.records import RecordEvent
     from runlog.analyze.response import MarkerResponse
     from runlog.analyze.stats import TrendTest
+    from runlog.coach.projection import Projection
+    from runlog.coach.road import Road
+    from runlog.coach.same_speed import SameSpeed
 
 # Y-axis rows (bottom to top) for the anomaly timeline, with display labels.
 _ANOMALY_ROWS = (
@@ -356,6 +366,140 @@ def best_effort_pace_chart(efforts: Sequence[EffortRecord], out_dir: Path) -> Pa
     if values:
         ax.set_ylim(min(values) * 0.85, max(values) * 1.08)
     return style.save(fig, out_dir, "best_effort_pace.svg")
+
+
+def _note(ax: Any, day: date, value: float, text: str, offset: tuple[int, int]) -> None:
+    """A quiet label beside a mark, ``offset`` points right of and above it."""
+    ax.annotate(
+        text,
+        xy=(day, value),
+        xytext=offset,
+        textcoords="offset points",
+        ha="left" if offset[0] else "center",
+        va="center",
+        fontsize=11,
+        color=SUBTLE,
+    )
+
+
+def road_chart(road: Road, out_dir: Path) -> Path:
+    """Every test as a time over the goal distance, and the line to the goal."""
+    line = road.line
+    fig, ax = style.figure(ylabel=f"Worth over {line.distance_m / 1000:g} km")
+    start = line.start.effort.when
+    length = (line.race_day - start).days
+    days = [start + timedelta(days=n) for n in (*range(0, length, 7), length)]
+    ax.plot(
+        days,
+        [line.seconds(day, line.distance_m) for day in days],
+        color=SUBTLE,
+        lw=1.5,
+        ls=(0, (6, 4)),
+        zorder=2,
+    )
+    for past in road.past:
+        worth, when = line.worth_s(past.test), past.test.effort.when
+        ax.scatter([when], [worth], s=90, color=PRIMARY, edgecolor="white", lw=2)
+        offset = (0, -14)
+        if past.needed_s is not None:
+            # On the side of the test that the line, rising to the right, is not on.
+            ahead = past.test.effort.seconds <= past.needed_s
+            offset = (0, 14) if ahead else (10, -8)
+        _note(ax, when, worth, past.test.effort.label, offset)
+    ax.scatter([line.race_day], [line.target_s], s=80, marker="D", color=INK, zorder=4)
+    goal = f"goal {_format_pace(line.target_s)}"
+    _note(ax, line.race_day, line.target_s, goal, (0, 16))
+    if road.ahead:
+        day = road.ahead[0].day
+        goal_is_next = day == line.race_day
+        if not goal_is_next:
+            needed = line.seconds(day, line.distance_m)
+            ax.scatter([day], [needed], s=50, color=SUBTLE, zorder=4)
+            _note(ax, day, needed, f"needed {_format_pace(needed)}", (10, -8))
+        # The goal race's own forecast, so a shorter test still reads on this axis.
+        predicted = road.ahead[-1].forecast
+        if predicted is not None:
+            ax.errorbar(
+                [day],
+                [predicted.predicted_s],
+                yerr=[
+                    [predicted.predicted_s - predicted.low_s],
+                    [predicted.high_s - predicted.predicted_s],
+                ],
+                fmt="o",
+                ms=9,
+                mfc="white",
+                mec=PRIMARY,
+                mew=2,
+                ecolor=PRIMARY,
+                zorder=4,
+            )
+            text = f"predicted {_format_pace(predicted.predicted_s)}"
+            offset = (0, -16) if goal_is_next else (12, 0)
+            _note(ax, day, predicted.predicted_s, text, offset)
+    ax.margins(y=0.12)
+    _pace_axis(ax)
+    ax.yaxis.set_major_locator(MultipleLocator(120))
+    style.date_axis(ax)
+    return style.save(fig, out_dir, "road_to_goal.svg")
+
+
+def plan_ahead_chart(projection: Projection, out_dir: Path) -> Path:
+    """Fitness and form at the end of each week, run and planned, to race morning."""
+    fig, axes = style.stacked(2)
+    now, race = projection.past[-1], projection.race_morning
+    sundays = [
+        p
+        for p in projection.past
+        if p.day.weekday() == 6 and (now.day - p.day).days <= 84
+    ]
+    planned = [p for p in projection.ahead if p.day.weekday() == 6]
+    # The race label goes on the side the line doesn't come from.
+    panels: tuple[tuple[str, Callable[[PmcPoint], float], str, int], ...] = (
+        ("Fitness (CTL)", lambda point: point.fitness, ".0f", -16),
+        ("Form (TSB)", lambda point: point.next_form, "+.0f", 16),
+    )
+    for ax, (title, value, digits, side) in zip(axes, panels, strict=True):
+        ax.set_title(title, loc="left", fontsize=12)
+        for points, dashes in (
+            ([*sundays, now], "solid"),
+            ([now, *planned, race], (0, (4, 3))),
+        ):
+            ax.plot(
+                [p.day for p in points],
+                [value(p) for p in points],
+                color=PRIMARY,
+                lw=2,
+                ls=dashes,
+            )
+        ax.scatter([now.day], [value(now)], s=64, color=PRIMARY, zorder=4)
+        ax.scatter([race.day], [value(race)], s=70, marker="D", color=INK, zorder=4)
+        ax.margins(y=0.3)
+        _note(ax, now.day, value(now), f"now {value(now):{digits}}", (0, 16))
+        _note(ax, race.day, value(race), f"race {value(race):{digits}}", (0, side))
+    style.date_axis(axes[-1])
+    return style.save(fig, out_dir, "plan_ahead.svg")
+
+
+def same_speed_chart(groups: Sequence[SameSpeed], out_dir: Path) -> Path:
+    """Heart rate at each belt speed, one panel per speed on the same scale."""
+    fig, axes = style.stacked(len(groups), "Heart rate (bpm)")
+    beats = [[reading.hr for reading in group.readings] for group in groups]
+    span = max(max(hrs) - min(hrs) for hrs in beats) + 6
+    for ax, group, hrs in zip(axes, groups, beats, strict=True):
+        days = [reading.day for reading in group.readings]
+        middle = (max(hrs) + min(hrs)) / 2
+        ax.set_ylim(middle - span / 2, middle + span / 2)
+        ax.scatter(days, hrs, s=64, color=PRIMARY, edgecolor="white", lw=2, zorder=4)
+        fit = linear_trend(list(zip(days, hrs, strict=True)))
+        if fit is not None and group.direction != "no clear change":
+            ax.plot(days, [y for _day, y in fit.fitted], color=ACCENT, lw=2, zorder=3)
+        where = "reps" if group.point == "reps" else "steady running"
+        ax.set_title(f"{group.kmh:.1f} km/h, {where}", loc="left", fontsize=12)
+        ax.set_title(group.direction, loc="right", fontsize=11, color=SUBTLE)
+        _note(ax, days[-1], hrs[-1], f"{hrs[-1]:.0f}", (10, 0))
+    style.date_axis(axes[-1])
+    return style.save(fig, out_dir, "same_speed.svg")
 
 
 def race_prediction_chart(predictions: Sequence[RacePrediction], out_dir: Path) -> Path:

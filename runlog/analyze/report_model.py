@@ -48,10 +48,30 @@ class FigureRef:
 
 
 @dataclass(frozen=True)
+class Table:
+    """Preformatted cells, shown as they are."""
+
+    header: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True)
 class Section:
     title: str
     narrative: str
     figures: list[FigureRef] = field(default_factory=list)
+    table: Table | None = None
+
+
+@dataclass(frozen=True)
+class RoadPage:
+    """The report's first page: is the goal race on track?"""
+
+    title: str  # names the tab, e.g. "Road to 41:00"
+    standing: str
+    tone: Tone
+    notes: tuple[str, ...]
+    sections: tuple[Section, ...]
 
 
 @dataclass(frozen=True)
@@ -85,10 +105,16 @@ class ReportModel:
     activities: list[ActivityRow] = field(default_factory=list)
     summary: str = ""  # the analyst narrative, shown as the report's abstract
     today: TodayPlan | None = None  # prescriptive guidance block, when available
+    road: RoadPage | None = None  # None without a goal race to hold tests against
     provenance: str = ""  # HR model and its source, shown under the status
     coverage: list[tuple[str, str]] = field(
         default_factory=list
     )  # what the report ran on
+
+    @property
+    def all_sections(self) -> list[Section]:
+        """Every section, the first page's included."""
+        return [*(self.road.sections if self.road else ()), *self.sections]
 
 
 def acwr_tone(acwr: float) -> Tone:

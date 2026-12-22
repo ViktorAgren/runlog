@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from runlog.analyze import stats
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
     from runlog.analyze.anomaly import AnomalyReport
     from runlog.analyze.cs import CsModel
     from runlog.analyze.energy import EnergySummary
-    from runlog.analyze.forecast import RaceForecast
     from runlog.analyze.importance import SignificanceTable
     from runlog.analyze.lifestyle import LifestyleSummary
     from runlog.analyze.metrics import (
@@ -67,14 +67,16 @@ def abstract(
         last = pmc[-1]
         state = (
             "a freshened, race-ready state"
-            if last.form > 5
+            if last.next_form > 5
             else (
-                "accumulated fatigue" if last.form < -10 else "a balanced training load"
+                "accumulated fatigue"
+                if last.next_form < -10
+                else "a balanced training load"
             )
         )
         parts.append(
             f"Current fitness (CTL) is {last.fitness:.0f} against a form (TSB) of "
-            f"{last.form:+.0f}, indicating {state}."
+            f"{last.next_form:+.0f}, indicating {state}."
         )
     if table and table.findings and table.findings[0].significant:
         top = table.findings[0]
@@ -86,11 +88,13 @@ def abstract(
     return " ".join(parts)
 
 
-def _weekly_trend(weekly: Sequence[WeeklyVolume]) -> str:
-    """Direction of the 4-week rolling volume (robust to a partial current week)."""
-    if len(weekly) < 6 or weekly[-5].rolling_km <= 0:
+def _weekly_trend(weekly: Sequence[WeeklyVolume], last_run: date) -> str:
+    """Direction of the 4-week rolling volume, up to the last finished week."""
+    # A week still being run would always read as a drop.
+    done = [w for w in weekly if w.week_start + timedelta(days=6) <= last_run]
+    if len(done) < 6 or done[-5].rolling_km <= 0:
         return ""
-    pct = (weekly[-1].rolling_km - weekly[-5].rolling_km) / weekly[-5].rolling_km * 100
+    pct = (done[-1].rolling_km - done[-5].rolling_km) / done[-5].rolling_km * 100
     if abs(pct) < 8:
         return "rolling volume steady"
     return f"rolling volume {'up' if pct > 0 else 'down'} {abs(pct):.0f}% over 4 weeks"
@@ -135,18 +139,18 @@ def training_status(
             f"Between {overall.first_run:%d %b %Y} and {overall.last_run:%d %b %Y}, "
             f"{overall.run_count} runs covered {overall.total_km:.0f} km"
         )
-        trend = _weekly_trend(weekly)
+        trend = _weekly_trend(weekly, overall.last_run)
         parts.append(f"{line}; {trend}." if trend else f"{line}.")
     if pmc:
         last = pmc[-1]
         state = (
             "freshened and race-ready"
-            if last.form > 5
-            else "carrying fatigue" if last.form < -10 else "in balance"
+            if last.next_form > 5
+            else "carrying fatigue" if last.next_form < -10 else "in balance"
         )
         parts.append(
             f"Fitness (CTL) is {last.fitness:.0f} and {_ctl_direction(pmc)}, with form "
-            f"(TSB) {last.form:+.0f} — {state}."
+            f"(TSB) {last.next_form:+.0f} — {state}."
         )
     if acwr:
         value = acwr[-1][1]
@@ -171,7 +175,8 @@ def training_status(
             )
         )
         parts.append(
-            f"Intensity is {intensity.easy_pct:.0f}% easy ({balance} vs ~80/20)."
+            f"Recent intensity is {intensity.easy_pct:.0f}% easy "
+            f"({balance} vs ~80/20)."
         )
     if readiness_latest is not None:
         score = readiness_latest.score
@@ -249,7 +254,7 @@ def build_summary_text(
             )
 
     if predictions:
-        lines += ["", "Predicted race times (Riegel)", "-" * 40]
+        lines += ["", "Predicted race times", "-" * 40]
         for prediction in predictions:
             lines.append(f"{prediction.label:<9} {_clock(prediction.seconds)}")
 
@@ -275,12 +280,9 @@ _RECORD_LABELS = {
 }
 
 
-def records_section(
-    events: Sequence[RecordEvent], forecast: RaceForecast | None
-) -> str:
+def records_section(events: Sequence[RecordEvent], race_outlook: str) -> str:
     """Standing records, recent PRs, and the race forecast line."""
     from runlog.analyze import records as records_mod
-    from runlog.analyze.forecast import format_race_time
 
     if not events:
         return ""
@@ -295,20 +297,8 @@ def records_section(
                 else f"{event.value:.1f} km"
             )
             lines.append(f"{_RECORD_LABELS[kind]:<13} {value}  ({event.day})")
-    if forecast is not None:
-        km = forecast.distance_m / 1000
-        if forecast.ci_low_s is not None and forecast.ci_high_s is not None:
-            band = (
-                f"  (95% CI {format_race_time(forecast.ci_low_s)}-"
-                f"{format_race_time(forecast.ci_high_s)}, {forecast.method} "
-                f"n={forecast.n_weeks})"
-            )
-        else:
-            band = f"  ({forecast.method})"
-        lines.append(
-            f"\nRace forecast  {km:.0f} km on {forecast.race_day}: "
-            f"{format_race_time(forecast.predicted_s)}{band}"
-        )
+    if race_outlook:
+        lines.append(f"\nRace forecast  {race_outlook}")
     return "\n".join(lines)
 
 
@@ -372,7 +362,7 @@ def analytics_section(
         lines += [
             f"Fitness (CTL)  {last.fitness:.1f}",
             f"Fatigue (ATL)  {last.fatigue:.1f}",
-            f"Form (TSB)     {last.form:+.1f}",
+            f"Form (TSB)     {last.next_form:+.1f}",
         ]
     if acwr:
         lines.append(f"ACWR           {acwr[-1][1]}  (sweet spot 0.8-1.3)")
@@ -567,7 +557,7 @@ def advanced_section(
         )
         for label, meters in _CS_PREDICTIONS:
             seconds = cs_model.predict_seconds(meters)
-            if seconds is not None:
+            if seconds is not None and cs_model.covers(meters):
                 lines.append(f"  CS {label:<4} {_clock(seconds)}")
     if readiness_latest is not None:
         lines.append(

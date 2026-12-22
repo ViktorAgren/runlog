@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import statistics
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Literal
 
-from runlog.analyze import analytics, cs, durability, metrics, physiology, race
+from runlog.analyze import analytics, durability, metrics, physiology, race, stats
+from runlog.analyze.forecast import format_race_time
 from runlog.analyze.load import monotony_series
 from runlog.plan.profile import CHARACTER_DAYS, build_profile, character_window_start
 
@@ -42,9 +43,10 @@ _AXIS_RANK: dict[LimiterAxis, int] = {
     "speed": 2,
     "structure": 3,
 }
-# VDOT is a VO2max-equivalent, so a watch VO2max this far above the race-derived
-# VDOT means the aerobic engine exists but is not being expressed in performance.
-_UNDER_EXPRESSED = 5.0
+# The engine is judged on the tests of about two training blocks; older ones say
+# where the athlete came from, not whether fitness is still moving.
+_ENGINE_WINDOW = timedelta(days=180)
+_CLEAR_TREND_P = 0.05
 
 
 @dataclass(frozen=True)
@@ -71,8 +73,7 @@ class DiagnoseInput:
     """Pre-computed signals the pure diagnosis reasons over (parsed at the edge)."""
 
     vdot: float | None
-    vo2max: float | None
-    engine_trend_per_month: float | None
+    tests: tuple[tuple[date, float], ...]  # VDOT of recent races and time trials
     cs_model: CsModel | None
     efforts: tuple[tuple[float, float], ...]  # (distance_m, best seconds)
     durability_fade_pct: float | None
@@ -130,49 +131,53 @@ def _residuals(
 
 def _engine_finding(inp: DiagnoseInput) -> LimiterFinding:
     prescription = (
-        "Add a 2nd quality day: weekly LT2 threshold plus fortnightly vVO2max "
-        "reps (3-5 min) to lift the aerobic ceiling."
+        "Two quality days a week: LT2 threshold and vVO2max reps (3-5 min) to lift "
+        "the aerobic ceiling."
     )
-    trend = inp.engine_trend_per_month
+    trend = stats.trend_test(inp.tests)
     if trend is None:
         return LimiterFinding(
             "engine",
             0.0,
-            ("engine trend unavailable (need 2+ CS windows)",),
+            ("engine trend unavailable (need 3+ race tests)",),
             prescription,
         )
-    severity = _sev(-trend, -0.2, 0.55)
-    state = "falling" if trend < -0.2 else "flat" if trend <= 0.2 else "rising"
-    head = f"VDOT {inp.vdot:.1f} {state}" if inp.vdot is not None else f"VDOT {state}"
-    reason = f"{head} ({trend:+.1f}/mo)"
-    if inp.vo2max is not None:
-        reason += f" · VO2max {inp.vo2max:.1f}"
-    reasons = [reason]
-    if (
-        inp.vdot is not None
-        and inp.vo2max is not None
-        and inp.vo2max - inp.vdot > _UNDER_EXPRESSED
-    ):
-        reasons.append(
-            f"engine under-expressed: VO2max {inp.vo2max:.0f} vs race-VDOT "
-            f"{inp.vdot:.0f} (+{inp.vo2max - inp.vdot:.0f}) — gains are in "
-            "speed/economy/structure, not more aerobic volume"
-        )
-    return LimiterFinding("engine", severity, tuple(reasons), prescription)
+    # A direction the tests can't tell from chance counts as holding steady.
+    is_clear = trend.p < _CLEAR_TREND_P
+    severity = _sev(-trend.per_30_days if is_clear else 0.0, -0.2, 0.55)
+    direction = (
+        f"{'rising' if trend.per_30_days > 0 else 'falling'} "
+        f"({trend.per_30_days:+.1f}/mo)"
+        if is_clear
+        else "no clear trend"
+    )
+    results = ", ".join(f"{vdot:.1f}" for _day, vdot in inp.tests)
+    head = f"VDOT {inp.vdot:.1f}" if inp.vdot is not None else "VDOT"
+    reason = f"{head}, {direction} over {len(inp.tests)} tests ({results})"
+    return LimiterFinding("engine", severity, (reason,), prescription)
+
+
+def _untested_speed(cs_model: CsModel) -> str:
+    fastest = max(cs_model.points, key=lambda p: p.distance_m / p.seconds)
+    margin = fastest.distance_m / fastest.seconds / cs_model.cs_mps - 1
+    return (
+        f"not tested: your fastest {_dist_label(fastest.distance_m)} "
+        f"({format_race_time(fastest.seconds)}) is only {margin:.0%} above critical "
+        "speed"
+    )
 
 
 def _speed_finding(short_gap: float | None, cs_model: CsModel | None) -> LimiterFinding:
     prescription = (
-        "Weekly neuromuscular speed: strides / short reps (10-20 x 100-200 m) "
-        "and hill sprints."
+        "Weekly neuromuscular speed: strides / short reps (10-20 x 100-200 m)."
     )
     if short_gap is None:
-        return LimiterFinding(
-            "speed",
-            0.0,
-            ("speed vs curve unavailable (need 3+ effort distances)",),
-            prescription,
+        reason = (
+            _untested_speed(cs_model)
+            if cs_model is not None and not cs_model.d_prime_trustworthy
+            else "speed vs curve unavailable (need 3+ effort distances)"
         )
+        return LimiterFinding("speed", 0.0, (reason,), prescription)
     severity = _sev(short_gap, 1.0, 7.0)
     reason = f"short-distance efforts {short_gap:+.0f}% vs your CS curve"
     if cs_model is not None:
@@ -286,7 +291,10 @@ def diagnose(inp: DiagnoseInput, today: date | None = None) -> LimiterCard:
     today = today or date.today()
     residuals = _residuals(inp.cs_model, inp.efforts)
     spine = len({d for d, _ in residuals}) >= _MIN_RESIDUAL_DISTANCES
-    short_gap = residuals[0][1] if spine else None
+    # Without a real sprint in the fit, the short end of the curve is only how hard
+    # the short reps happened to be run.
+    sprinted = inp.cs_model is not None and inp.cs_model.d_prime_trustworthy
+    short_gap = residuals[0][1] if spine and sprinted else None
     long_gap = residuals[-1][1] if spine else None
 
     findings = [
@@ -297,33 +305,30 @@ def diagnose(inp: DiagnoseInput, today: date | None = None) -> LimiterCard:
     ]
     findings.sort(key=lambda f: (-f.severity, _AXIS_RANK[f.axis]))
 
-    confidence: Confidence = (
-        "high" if spine and inp.engine_trend_per_month is not None else "low"
-    )
-    note = (
-        _confidence_note(spine, inp.engine_trend_per_month)
-        if confidence == "low"
-        else None
-    )
+    missing = _missing_evidence(inp, spine, sprinted)
 
     return LimiterCard(
         day=today,
         primary=findings[0].axis,
         findings=tuple(findings),
-        confidence=confidence,
-        confidence_note=note,
+        confidence="low" if missing else "high",
+        confidence_note=(
+            "limited by missing " + " and ".join(missing) if missing else None
+        ),
         short_gap_pct=round(short_gap, 1) if short_gap is not None else None,
         long_gap_pct=round(long_gap, 1) if long_gap is not None else None,
     )
 
 
-def _confidence_note(spine: bool, engine_trend: float | None) -> str:
+def _missing_evidence(inp: DiagnoseInput, spine: bool, sprinted: bool) -> list[str]:
     missing: list[str] = []
     if not spine:
         missing.append("best efforts at 3+ distances")
-    if engine_trend is None:
-        missing.append("2+ critical-speed windows for the engine trend")
-    return "limited by missing " + " and ".join(missing)
+    elif not sprinted:
+        missing.append("an all-out short effort")
+    if stats.trend_test(inp.tests) is None:
+        missing.append("3+ race tests for the engine trend")
+    return missing
 
 
 def _median(values: list[float]) -> float | None:
@@ -352,15 +357,16 @@ def build_limiters(
         for r in (advanced.best_effort_records if advanced else [])
     )
 
-    cs_series = cs.critical_speed_series(conn, runs, today)
-    engine_trend_obj = analytics.linear_trend(race.vdot_series(cs_series))
-    engine_trend = round(engine_trend_obj.per_30_days, 2) if engine_trend_obj else None
-
+    tests = tuple(
+        (test.effort.when, test.vdot)
+        for test in race.race_tests(conn, runs)
+        if test.effort.when >= today - _ENGINE_WINDOW
+    )
     fade = _median([v for _, v in durability.durability_series(conn, runs)])
     decoupling = _median(
         [v for _, v in (advanced.aerobic_decoupling if advanced else [])]
     )
-    fatigue_k = race.fatigue_exponent(efforts)
+    fatigue_k = race.fatigue_exponent(race.near_limit(efforts))
 
     hr_max_value = profile.hr_max or 0.0
     hr_rest_value = profile.hr_rest or 0.0
@@ -381,8 +387,7 @@ def build_limiters(
     return diagnose(
         DiagnoseInput(
             vdot=profile.vdot,
-            vo2max=profile.vo2max,
-            engine_trend_per_month=engine_trend,
+            tests=tests,
             cs_model=cs_model,
             efforts=efforts,
             durability_fade_pct=fade,

@@ -119,6 +119,17 @@ def figure(
     return fig, ax
 
 
+def stacked(rows: int, ylabel: str = "") -> tuple[Any, list[Any]]:
+    """A themed figure of ``rows`` panels over one shared x-axis."""
+    fig = Figure(figsize=(9.5, 0.9 + 1.9 * rows))
+    axes = list(fig.subplots(rows, 1, sharex=True, squeeze=False)[:, 0])
+    for ax in axes:
+        ax.grid(axis="x", visible=False)
+    fig.supylabel(ylabel, fontsize=13, color=SUBTLE)
+    fig.subplots_adjust(hspace=0.45)
+    return fig, axes
+
+
 def sig_value(value: float, sig_digits: int = 3) -> str:
     """Format a value to ~``sig_digits`` significant digits, no trailing zeros.
 

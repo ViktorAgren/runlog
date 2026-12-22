@@ -2,13 +2,27 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from datetime import timedelta
+from typing import TYPE_CHECKING, assert_never
 
-from runlog.analyze.forecast import format_race_time
+from runlog.analyze import forecast
+from runlog.coach import paces
+from runlog.coach import projection as projections
+from runlog.coach import road as roads
+from runlog.plan.grading import RaceGrade, RepGrade, SteadyGrade
 
 if TYPE_CHECKING:
+    from datetime import date
+
     from runlog.coach.daily import LastCard, TodayCard
     from runlog.coach.limiters import LimiterCard
+    from runlog.coach.paces import Proposal
+    from runlog.coach.projection import Projection
+    from runlog.coach.road import Road
+    from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
+    from runlog.plan.grading import FinishGrade, SessionGrade
+    from runlog.plan.progress import WorkoutDetail
+    from runlog.plan.schedule import PlannedSession
 
 _LABEL = 11  # label column width; values begin one space past it
 
@@ -59,6 +73,15 @@ def render_today(card: TodayCard) -> str:
     if card.acwr is not None:
         parts.append(f"ACWR {card.acwr:.2f}")
     lines.append(_row("Yesterday", " · ".join(parts) if parts else "—"))
+    through = card.load_through
+    if through is not None and through < card.day - timedelta(days=1):
+        lines.append(
+            _row(
+                "Data",
+                f"ends {through:%a %-d %b}: later days are unknown, "
+                "import a newer export",
+            )
+        )
 
     if card.session is not None:
         lines.append(_row("Plan", f"{card.session.kind} — {card.session.description}"))
@@ -70,23 +93,7 @@ def render_today(card: TodayCard) -> str:
     )
 
     if card.forecast is not None:
-        f = card.forecast
-        km = f.distance_m / 1000
-        days = (f.race_day - card.day).days
-        if f.ci_low_s is not None and f.ci_high_s is not None:
-            band = (
-                f" (95% CI {format_race_time(f.ci_low_s)}-"
-                f"{format_race_time(f.ci_high_s)}, {f.method} n={f.n_weeks})"
-            )
-        else:
-            band = f" ({f.method})"
-        lines.append(
-            _row(
-                "Race",
-                f"{km:.0f} km · {f.race_day} ({days} d) · "
-                f"{format_race_time(f.predicted_s)}{band}",
-            )
-        )
+        lines.append(_row("Race", forecast.describe(card.forecast, card.day)))
 
     if card.fresh_records:
         recs = " · ".join(
@@ -97,6 +104,68 @@ def render_today(card: TodayCard) -> str:
         pbs = " · ".join(r.label for r in card.standing_records)
         lines.append(_row("PBs", pbs))
     return "\n".join(lines)
+
+
+def _hr_row(session: PlannedSession, measured: str, verdict: str | None) -> str:
+    result = f"{measured}  {verdict or 'no band'}" if measured else "not recorded"
+    return _row("  hr", f"{session.hr_text} → {result}")
+
+
+def _finish_row(finish: FinishGrade | None) -> str:
+    if finish is None:
+        return _row("  finish", "no faster lap at the end")
+    hr = f", HR {finish.avg_hr:.0f}" if finish.avg_hr is not None else ""
+    return _row(
+        "  finish",
+        f"{_clock(finish.seconds)} at {_pace(finish.pace_s_per_km)}/km{hr}"
+        f"  {finish.pace_verdict or 'no band'}",
+    )
+
+
+def _grade_rows(session: PlannedSession, grade: SessionGrade | None) -> list[str]:
+    match grade:
+        case RepGrade():
+            done = f"{grade.full} of {grade.planned}" if grade.planned else grade.full
+            pace = _pace(grade.pace_s_per_km)
+            peak = f"peak {grade.peak_hr:.0f}" if grade.peak_hr is not None else ""
+            return [
+                _row("  reps", f"{done} · {' '.join(_pace(p) for p in grade.paces)}"),
+                _row(
+                    "  pace",
+                    f"{session.pace_text} → {pace}  {grade.pace_verdict or 'no band'}",
+                ),
+                _hr_row(session, peak, grade.hr_verdict),
+            ]
+        case SteadyGrade():
+            verdict: str = grade.pace_verdict or "no band"
+            if session.is_hr_capped and grade.pace_verdict == "SLOWER":
+                verdict = "SLOWER (fine, HR leads)"
+            heart = [
+                f"{name} {value:.0f}"
+                for name, value in (("avg", grade.avg_hr), ("peak", grade.peak_hr))
+                if value is not None
+            ]
+            rows = [
+                _row(
+                    "  pace",
+                    f"{session.pace_text} → {_pace(grade.pace_s_per_km)}  {verdict}",
+                ),
+                _hr_row(session, ", ".join(heart), grade.hr_verdict),
+            ]
+            if session.finish is not None:
+                rows.append(_finish_row(grade.finish))
+            return rows
+        case RaceGrade():
+            km = grade.distance_m / 1000
+            hr = f" · HR {grade.avg_hr:.0f}" if grade.avg_hr is not None else ""
+            pace = _pace(grade.seconds / km)
+            return [
+                _row("  result", f"{km:g}k in {_clock(grade.seconds)} · {pace}/km{hr}")
+            ]
+        case None:
+            return ["  not graded: the laps don't show the planned session"]
+        case _:
+            assert_never(grade)
 
 
 def render_last(card: LastCard) -> str:
@@ -127,21 +196,15 @@ def render_last(card: LastCard) -> str:
     if pacing:
         lines.append(_row("Pacing", " · ".join(pacing)))
 
-    if card.comparison is not None:
-        session = card.comparison.session
+    if card.session is not None:
+        session = card.session
         lines.append(
             _row(
                 "Plan", f"{session.kind} ({session.day:%b %-d}): {session.description}"
             )
         )
-        avg_pace = _pace(d.avg_pace_s_per_km)
-        pace_verdict = card.comparison.pace_verdict or "by feel — no band"
-        lines.append(
-            _row("  pace", f"{session.pace_text} → avg {avg_pace}  {pace_verdict}")
-        )
-        avg_hr = f"{d.avg_hr:.0f}" if d.avg_hr is not None else "—"
-        hr_verdict = card.comparison.hr_verdict or "by feel — no band"
-        lines.append(_row("  hr", f"{session.hr_text} → avg {avg_hr}  {hr_verdict}"))
+        if not session.is_rest:
+            lines += _grade_rows(session, card.grade)
 
     if card.efforts:
         parts = []
@@ -156,6 +219,104 @@ def render_last(card: LastCard) -> str:
                 parts.append(f"{e.kind} {_clock(e.seconds)}")
         lines.append(_row("Efforts", " · ".join(parts)))
     return "\n".join(lines)
+
+
+def _date(day: date) -> str:
+    return f"{day:%a %-d %b}"
+
+
+def _session_rows(review: SessionReview) -> list[str]:
+    session, run = review.session, review.run
+    label = _date(session.day)
+    if run is None:
+        if review.status == "MISSED":
+            return [_row(label, f"{session.kind} · MISSED")]
+        return [
+            _row(label, f"{session.kind} · TO DO · {session.description}"),
+            _row("", f"{session.pace_text} · HR {session.hr_text}"),
+        ]
+    moved = f"MOVED to {_date(run.day)}" if review.status == "MOVED" else review.status
+    planned = f" (plan {_clock(session.minutes * 60)})" if session.minutes else ""
+    ran = f"{run.distance_km:.1f} km · {_clock(run.moving_s)}{planned}"
+    return [
+        _row(label, f"{session.kind} · {moved} · {ran}"),
+        *_grade_rows(session, review.grade),
+    ]
+
+
+def _unplanned_row(run: WorkoutDetail) -> str:
+    hr = f" · HR {run.avg_hr:.0f}" if run.avg_hr is not None else ""
+    return _row(
+        "Also ran",
+        f"{_date(run.day)} · {run.distance_km:.1f} km · {_clock(run.moving_s)} · "
+        f"{_pace(run.avg_pace_s_per_km)}/km{hr}",
+    )
+
+
+def _week_rows(week: WeekReview) -> list[str]:
+    done = sum(1 for review in week.sessions if review.run is not None)
+    km = sum(run.distance_km or 0.0 for run in week.runs)
+    ran_s = sum(run.moving_s or 0 for run in week.runs)
+    minutes = [review.session.minutes for review in week.sessions]
+    known = [length for length in minutes if length is not None]
+    planned = f" (plan {_clock(sum(known) * 60)})" if len(known) == len(minutes) else ""
+    return [
+        f"WEEK OF {week.monday:%-d %b} · {done} of {len(week.sessions)} sessions · "
+        f"{km:.1f} km · {_clock(ran_s)}{planned}",
+        *(row for review in week.sessions for row in _session_rows(review)),
+        *(_unplanned_row(run) for run in week.unplanned),
+    ]
+
+
+def render_weekly(card: WeeklyCard) -> str:
+    if card.through is None:
+        return "Nothing to review: no runs in the database yet."
+    lines = [
+        f"WEEKLY REVIEW — {card.day:%a %Y-%m-%d} · data through {_date(card.through)}"
+    ]
+    if not card.weeks:
+        lines.append(f"{card.plan} has no dated sessions for these weeks.")
+    for week in card.weeks:
+        lines += ["", *_week_rows(week)]
+    return "\n".join(lines)
+
+
+def render_road(road: Road, hr_max: float) -> str:
+    goal = forecast.format_race_time(road.line.target_s)
+    lines = [f"ROAD TO {goal} — {road.standing}", *roads.describe(road, hr_max)]
+    for group in road.same_speed:
+        first, last = group.readings[0], group.readings[-1]
+        lines.append(
+            _row(
+                f"{group.kmh:.1f} km/h",
+                f"{group.point} · HR {last.hr:.0f} on {last.day:%-d %b} · "
+                f"{group.direction} over {len(group.readings)} sessions since "
+                f"{first.day:%-d %b}",
+            )
+        )
+    return "\n".join(lines)
+
+
+def render_paces(proposal: Proposal, hr_max: float | None) -> str:
+    title = paces.title(proposal).upper()
+    return "\n".join([title, *paces.describe(proposal, hr_max)])
+
+
+def render_goal(
+    road: Road,
+    proposal: Proposal | None,
+    projection: Projection | None,
+    hr_max: float,
+) -> str:
+    """Where the athlete stands, the paces a test proposes, and where the plan leads."""
+    parts = [render_road(road, hr_max)]
+    if proposal is not None:
+        text, command = render_paces(proposal, hr_max), paces.how_to_apply(proposal)
+        parts.append(f"{text}\n{command}" if command else text)
+    if projection is not None:
+        lines = projections.describe(projection)
+        parts.append("\n".join(["THE PLAN AHEAD", *lines]))
+    return "\n\n".join(parts)
 
 
 def render_limiters(card: LimiterCard) -> str:

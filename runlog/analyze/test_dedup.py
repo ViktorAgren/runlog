@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
+import pytest
+
 from runlog.analyze import dedup
 
 
@@ -75,6 +77,21 @@ def test_unlinked_duplicate_ids_collapses_a_near_duplicate() -> None:
     ]
     # 1 and 2 are one physical run; strava is canonical over apple, so 2 drops.
     assert dedup.unlinked_duplicate_ids(rows) == {2}
+
+
+def test_unlinked_duplicate_ids_reports_each_duplicate_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    base = datetime(2026, 9, 5, 7, 0, tzinfo=UTC)
+    rows = [
+        (21, "strava", False, base, 5010.0),
+        (22, "strava", False, base.replace(second=3), 5008.0),
+    ]
+    for _ in range(3):  # every command loads the runs several times
+        dedup.unlinked_duplicate_ids(rows)
+    assert caplog.messages == [
+        "unlinked duplicate run 22 (2026-09-05) dropped as a twin of 21"
+    ]
 
 
 def test_unlinked_duplicate_ids_keeps_distinct_runs() -> None:

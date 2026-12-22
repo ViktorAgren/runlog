@@ -37,6 +37,7 @@ from runlog.analyze import (
     records,
     report_model,
     response,
+    road_page,
     rolling,
     stats,
     streams,
@@ -50,8 +51,11 @@ from runlog.analyze.report_model import (
     TodayPlan,
 )
 from runlog.analyze.series import Scalar, from_trends
-from runlog.coach import limiters
+from runlog.coach import daily as coach_daily
+from runlog.coach import limiters, paces, projection, render
+from runlog.coach import road as roads
 from runlog.db import queries, store
+from runlog.plan.profile import CHARACTER_DAYS, character_window_start
 
 if TYPE_CHECKING:
     import sqlite3
@@ -59,7 +63,6 @@ if TYPE_CHECKING:
     from datetime import date
     from pathlib import Path
 
-    from runlog.analyze.forecast import RaceForecast
     from runlog.config import Athlete, Sex
     from runlog.plan.schedule import PlanSchedule
 
@@ -165,6 +168,7 @@ class ReportResult:
     gallery_html: Path | None = None
     catalog_html: Path | None = None
     index_html: Path | None = None
+    road_text: str = ""  # is the goal race on track; empty without one
 
 
 # Report sections for the HTML dashboard: (title, narrative, figure stems).
@@ -352,8 +356,8 @@ _FIGURES: dict[str, tuple[str, str]] = {
     ),
     "race_predictions": (
         "Predicted race times",
-        "Ensemble projections (Riegel, fitted fatigue exponent, critical speed) "
-        "from current best efforts.",
+        "What your race-quality best efforts are worth at each distance (median of "
+        "equal-VDOT, Riegel and critical-speed estimates).",
     ),
     "records": (
         "Personal records",
@@ -444,7 +448,8 @@ _FIGURES: dict[str, tuple[str, str]] = {
     ),
     "vdot": (
         "VDOT",
-        "VO₂max-equivalent race fitness (Daniels-Gilbert), with CI and PI bands.",
+        "What each race and time trial was worth (Daniels-Gilbert), with CI and PI "
+        "bands. Training runs are left out: they show the session, not the limit.",
     ),
     "polarization_index": (
         "Polarization index",
@@ -782,8 +787,9 @@ def _run(
     analytics_dir = out_dir / "analytics"
     analytics_dir.mkdir(parents=True, exist_ok=True)
     daily = analytics.daily_trimp(runs, hr_max_value, hr_rest_value, sex)
-    pmc = analytics.performance_management(daily)
-    acwr = analytics.acwr_series(daily)
+    known = queries.health_data_through(conn)
+    pmc = analytics.performance_management(daily, known)
+    acwr = analytics.acwr_series(daily, known)
     efficiency = analytics.efficiency_factor(runs)
     ef_trend = analytics.linear_trend(efficiency)
     ef_test = stats.trend_test(efficiency)
@@ -806,6 +812,27 @@ def _run(
     if record_events:
         produced.append(charts.records_chart(record_events, analytics_dir))
     race_forecast = _race_forecast(conn, runs, db_path)
+    today = datetime.now().date()
+    road = roads.build_road(conn, schedule, runs, today) if schedule else None
+    proposal = None
+    plan_ahead = None
+    road_charts: list[Path] = []
+    if schedule is not None and road is not None:
+        proposal = paces.propose(
+            schedule,
+            [past.test for past in road.past],
+            coach_daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest),
+            today,
+        )
+        road_charts.append(charts.road_chart(road, training_dir))
+        if road.same_speed:
+            road_charts.append(charts.same_speed_chart(road.same_speed, training_dir))
+        if pmc:
+            trained = projection.training_days(conn, runs, daily)
+            plan_ahead = projection.project(schedule, trained, pmc[-1].day)
+        if plan_ahead is not None:
+            road_charts.append(charts.plan_ahead_chart(plan_ahead, training_dir))
+        produced += road_charts
 
     # Advanced models: Critical Speed from best efforts, and a daily readiness
     # score from the recovery markers (with its link to performance). Skip-empty
@@ -834,16 +861,16 @@ def _run(
                 [(day, lt2) for day, _lt1, lt2 in lt_series],
             )
         )
-    vdot_points = race.vdot_series(cs_series)
+    vdot_points = [
+        (test.effort.when, round(test.vdot, 1)) for test in race.race_tests(conn, runs)
+    ]
     if vdot_points:
-        trend_series.append(
-            ("VDOT (from critical speed) trend", "training", "/30d", vdot_points)
-        )
+        trend_series.append(("VDOT trend", "training", "/30d", vdot_points))
         produced.append(
             charts.regression_trend_chart(
                 vdot_points,
-                "VDOT (modelled race fitness)",
-                "Rolling critical-speed fits, with 95% CI + prediction bands",
+                "VDOT (race fitness)",
+                "Races and time trials, with 95% CI + prediction bands",
                 "VDOT",
                 "vdot.svg",
                 analytics_dir,
@@ -868,6 +895,14 @@ def _run(
     )
     if intensity is not None:
         produced.append(charts.intensity_distribution_chart(intensity, analytics_dir))
+    # The status and its tile describe training now, so they leave older months out.
+    recent_start = character_window_start(datetime.now().date(), CHARACTER_DAYS, since)
+    recent_intensity = physiology.training_intensity_distribution(
+        conn,
+        [run for run in runs if run.start.date() >= recent_start],
+        hr_max_value,
+        hr_rest_value,
+    )
     # Cardiac drift feeds a summary line only; as a per-run scatter it was noise.
     drift = streams.run_stream_series(conn, runs, physiology.cardiac_drift_pct)
     median_drift = statistics.median(v for _, v in drift) if drift else None
@@ -1023,15 +1058,23 @@ def _run(
             "(see .env.example)."
         )
     text += "\n" + summary.physiology_section(intensity, median_drift, pace_intensity)
-    records_text = summary.records_section(record_events, race_forecast)
+    records_text = summary.records_section(
+        record_events,
+        (
+            forecast.describe(race_forecast, datetime.now().date())
+            if race_forecast
+            else ""
+        ),
+    )
     if records_text:
         text += "\n" + records_text
     readiness_latest = readiness_days[-1] if readiness_days else None
     advanced = summary.advanced_section(cs_model, readiness_latest, readiness_r)
     if advanced:
         text += "\n" + advanced
-    # All-time ability read (like `runlog limiters`), independent of --since.
-    limiter_card = limiters.build_limiters(conn, hr_max_value, hr_rest_value, sex)
+    limiter_card = limiters.build_limiters(
+        conn, hr_max_value, hr_rest_value, sex, since=since
+    )
     text += "\n" + summary.limiters_section(limiter_card)
     quarantined = metrics.quarantined_count(conn)
     if quarantined:
@@ -1103,7 +1146,7 @@ def _run(
         pmc,
         acwr,
         ef_trend,
-        intensity,
+        recent_intensity,
         marker_levels,
         cs_model,
         readiness_latest,
@@ -1112,7 +1155,6 @@ def _run(
         energy_summary,
         marker_deltas,
         vdot_points,
-        cs_series[-1][1] if cs_series else None,
     )
     kpis.append(_limiter_kpi(limiter_card))
     model = ReportModel(
@@ -1127,7 +1169,7 @@ def _run(
             overall,
             pmc,
             weekly,
-            intensity,
+            recent_intensity,
             acwr,
             readiness_latest,
             anomalies,
@@ -1143,12 +1185,26 @@ def _run(
         ),
         provenance=_hr_provenance(hr_max, hr_rest, hr_max_value, hr_rest_value),
         coverage=_coverage(conn, runs, quarantined, cost_source),
+        road=(
+            road_page.build_page(
+                road,
+                proposal,
+                plan_ahead,
+                hr_max_value,
+                {
+                    path.stem: path.relative_to(out_dir).as_posix()
+                    for path in road_charts
+                },
+            )
+            if road
+            else None
+        ),
     )
     report_html = html_report.render(model, out_dir)
     gallery_html = html_report.render_gallery(model, out_dir)
     catalog_html = html_report.render_catalog(catalog_rows, out_dir)
     figure_count = sum(
-        1 for s in model.sections for f in s.figures if (out_dir / f.path).exists()
+        1 for s in model.all_sections for f in s.figures if (out_dir / f.path).exists()
     )
     index_html = html_report.render_index(figure_count, len(catalog_rows), out_dir)
     return ReportResult(
@@ -1160,6 +1216,9 @@ def _run(
         gallery_html=gallery_html,
         catalog_html=catalog_html,
         index_html=index_html,
+        road_text=(
+            render.render_goal(road, proposal, plan_ahead, hr_max_value) if road else ""
+        ),
     )
 
 
@@ -1183,9 +1242,7 @@ def _hr_provenance(
 def _ensemble_race_predictions(
     conn: sqlite3.Connection, runs: Sequence[metrics.Run]
 ) -> list[metrics.RacePrediction]:
-    """Race-time projections from the individualized ensemble (Riegel + the
-    athlete's fitted fatigue exponent + critical speed), over best efforts, rather
-    than a single-effort Riegel scaling."""
+    """Race-time projections from the ensemble over the best race-quality efforts."""
     efforts = [
         (e.distance_m, e.seconds) for e in analytics.best_effort_records(conn, runs)
     ]
@@ -1207,24 +1264,6 @@ def _ensemble_race_predictions(
                 )
             )
     return predictions
-
-
-def _race_outlook(fc: RaceForecast | None, today: date) -> str:
-    """One line: distance, race day, days out, projected time and CI band."""
-    if fc is None:
-        return ""
-    km = fc.distance_m / 1000
-    days = (fc.race_day - today).days
-    band = ""
-    if fc.ci_low_s is not None and fc.ci_high_s is not None:
-        band = (
-            f" (95% CI {forecast.format_race_time(fc.ci_low_s)}"
-            f"–{forecast.format_race_time(fc.ci_high_s)})"
-        )
-    return (
-        f"{km:.0f} km on {fc.race_day} ({days} d): "
-        f"{forecast.format_race_time(fc.predicted_s)}{band}"
-    )
 
 
 def _today_plan(
@@ -1252,7 +1291,7 @@ def _today_plan(
         action=card.guidance.action,
         reason=card.guidance.reasons[0],
         session=session_text,
-        race=_race_outlook(card.forecast, today),
+        race=forecast.describe(card.forecast, today) if card.forecast else "",
     )
 
 
@@ -1365,21 +1404,13 @@ def _efficiency_tone(per_30_days: float, test: stats.TrendTest | None) -> str:
     return "good" if per_30_days >= 0 else "warn"
 
 
-def _vdot_race_context(model: cs.CsModel | None) -> str:
-    """5k/10k times from the same CS model the VDOT is derived from.
-
-    The headline VDOT is ``vdot(5k from critical speed)``, so the predicted
-    times must come from that model too; mixing in a Riegel estimate would print
-    a VDOT and times that describe different fitness.
-    """
-    if model is None:
-        return "Daniels VDOT from critical speed"
-    parts = [
-        f"{label} {forecast.format_race_time(secs)}"
-        for label, dist in (("5k", 5000.0), ("10k", 10000.0))
-        if (secs := model.predict_seconds(dist)) is not None
-    ]
-    return " · ".join(parts) or "Daniels VDOT from critical speed"
+def _vdot_race_context(vdot: float) -> str:
+    """The 5k and 10k times the headline VDOT stands for."""
+    times = " · ".join(
+        f"{label} {forecast.format_race_time(race.equivalent_seconds(vdot, metres))}"
+        for label, metres in (("5k", 5000.0), ("10k", 10000.0))
+    )
+    return f"worth {times}"
 
 
 def _limiter_kpi(card: limiters.LimiterCard) -> Kpi:
@@ -1413,7 +1444,6 @@ def _build_kpis(
     energy_summary: energy.EnergySummary | None = None,
     marker_deltas: dict[str, float | None] | None = None,
     vdot_points: Sequence[tuple[date, float]] = (),
-    vdot_model: cs.CsModel | None = None,
 ) -> list[Kpi]:
     deltas = marker_deltas or {}
     kpis = [
@@ -1445,8 +1475,8 @@ def _build_kpis(
             Kpi(
                 "Fitness (CTL)",
                 f"{last.fitness:.0f}",
-                context=f"form {last.form:+.0f} TSB",
-                tone=report_model.form_tone(last.form),
+                context=f"form {last.next_form:+.0f} TSB",
+                tone=report_model.form_tone(last.next_form),
                 delta=ctl_text,
                 delta_dir=ctl_dir,
             )
@@ -1465,7 +1495,7 @@ def _build_kpis(
                 "Race fitness",
                 f"{latest_vdot:.1f}",
                 "VDOT",
-                _vdot_race_context(vdot_model),
+                _vdot_race_context(latest_vdot),
                 delta=v_text,
                 delta_dir=v_dir,
             )
@@ -1491,7 +1521,7 @@ def _build_kpis(
                 "Easy share",
                 f"{intensity.easy_pct:.0f}",
                 "%",
-                f"{intensity.moderate_pct:.0f}% moderate; ~80% easy ideal",
+                f"last {CHARACTER_DAYS // 7} weeks; ~80% easy ideal",
                 tone,
             )
         )
@@ -1635,11 +1665,8 @@ def _race_forecast(
     if active is None:
         return None
     sched = schedule.load_schedule(active)
-    if sched.race is None or sched.race_distance_m is None:
-        return None
-    return forecast.race_forecast(
-        conn, runs, sched.race.day, sched.race_distance_m, date.today()
-    )
+    goal = sched.race_goal
+    return forecast.race_forecast(conn, runs, goal, date.today()) if goal else None
 
 
 def _pace_intensity(

@@ -9,6 +9,7 @@ typed rows from the result.
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections import defaultdict
 from typing import TYPE_CHECKING
@@ -148,6 +149,13 @@ _DUP_WINDOW_S = 300.0
 _DUP_DIST_TOL = 0.05
 
 
+@functools.cache  # one command loads the runs many times over
+def _warn_dropped(run_id: int, day: str, twin_id: int) -> None:
+    logger.warning(
+        "unlinked duplicate run %d (%s) dropped as a twin of %d", run_id, day, twin_id
+    )
+
+
 def unlinked_duplicate_ids(
     rows: Sequence[tuple[int, str, bool, datetime, float | None]],
 ) -> set[int]:
@@ -177,10 +185,5 @@ def unlinked_duplicate_ids(
         for node in cluster:
             if node != keep:
                 drop.add(node)
-                logger.warning(
-                    "unlinked duplicate run %d (%s) dropped as a twin of %d",
-                    node,
-                    when[node].date().isoformat(),
-                    keep,
-                )
+                _warn_dropped(node, when[node].date().isoformat(), keep)
     return drop

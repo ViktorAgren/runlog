@@ -1,3 +1,27 @@
+{% macro section_block(section, number) %}
+    <section>
+      <h2 class="sec"><span class="sec-num">{{ number }}</span>{{ section.title }}</h2>
+      {% for line in section.narrative.splitlines() %}<p class="narrative">{{ line }}</p>{% endfor %}
+      {% if section.table %}
+      <div class="table-scroll">
+      <table class="stats">
+        <tr>{% for cell in section.table.header %}<th>{{ cell }}</th>{% endfor %}</tr>
+        {% for row in section.table.rows %}
+        <tr>{% for cell in row %}<td class="num">{{ cell }}</td>{% endfor %}</tr>
+        {% endfor %}
+      </table>
+      </div>
+      {% endif %}
+      <div class="figs">
+        {% for fig in section.figures %}
+        <figure>
+          <div class="svg-fig">{{ fig.svg|safe }}</div>
+          <figcaption><span class="figlabel">Figure {{ loop.index }}. {{ fig.title }}.</span>{% if fig.caption %} {{ fig.caption }}{% endif %}</figcaption>
+        </figure>
+        {% endfor %}
+      </div>
+    </section>
+{% endmacro -%}
 <!doctype html>
 <html lang="en">
 <head>
@@ -73,6 +97,15 @@
   .t-body { display: flex; flex-direction: column; justify-content: center; gap: 3px; }
   .t-reason { font-size: 15px; color: var(--ink); }
   .t-session, .t-race { font-size: 13px; color: var(--sub); }
+  .standing { margin: 28px 0; background: var(--surface); border: 1px solid var(--line);
+    border-left: 4px solid var(--muted); border-radius: 8px; padding: 16px 20px;
+    box-shadow: var(--shadow); max-width: 80ch; }
+  .standing.good { border-left-color: var(--good); }
+  .standing.bad { border-left-color: var(--bad); }
+  .standing p { margin: 6px 0 0; font-size: 15px; }
+  .s-call { font-family: var(--serif); font-weight: 700; font-size: 26px;
+    letter-spacing: 0.02em; }
+  .table-scroll { overflow-x: auto; margin: 0 0 24px; }
   h2.sec { font-family: var(--serif); font-weight: 600; font-size: 21px;
     margin: 0 0 4px; letter-spacing: -0.01em; }
   .sec-num { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 8px; }
@@ -80,6 +113,7 @@
   .results h2.sec { color: var(--ink); }
   .results, table.stats { max-width: 880px; }
   .narrative { color: var(--sub); font-size: 15px; margin: 2px 0 20px; max-width: 72ch; }
+  .narrative + .narrative { margin-top: -10px; }
   .kpis { display: grid; gap: 12px; margin: 16px 0;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
   .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
@@ -183,11 +217,24 @@
   </header>
 
   <nav class="tabs">
-    <button class="tab active" data-tab="overview" onclick="showTab('overview')">Report</button>
+    {% if model.road %}
+    <button class="tab active" data-tab="road" onclick="showTab('road')">{{ model.road.title }}</button>
+    {% endif %}
+    <button class="tab{% if not model.road %} active{% endif %}" data-tab="overview" onclick="showTab('overview')">Report</button>
     <button class="tab" data-tab="activities" onclick="showTab('activities')">Activities</button>
   </nav>
 
-  <div id="overview" class="panel">
+  {% if model.road %}
+  <div id="road" class="panel">
+    <div class="standing {{ model.road.tone }}">
+      <div class="s-call">{{ model.road.standing }}</div>
+      {% for note in model.road.notes %}<p>{{ note }}</p>{% endfor %}
+    </div>
+    {% for section in road_sections %}{{ section_block(section, loop.index) }}{% endfor %}
+  </div>
+  {% endif %}
+
+  <div id="overview" class="panel"{% if model.road %} hidden{% endif %}>
     {% if model.today %}
     <div class="today t-{{ model.today.action|lower }}">
       <div class="t-call">{{ model.today.action }}</div>
@@ -254,20 +301,7 @@
     </section>
     {% endif %}
 
-    {% for section in sections %}
-    <section>
-      <h2 class="sec"><span class="sec-num">{{ loop.index }}</span>{{ section.title }}</h2>
-      {% if section.narrative %}<p class="narrative">{{ section.narrative }}</p>{% endif %}
-      <div class="figs">
-        {% for fig in section.figures %}
-        <figure>
-          <div class="svg-fig">{{ fig.svg|safe }}</div>
-          <figcaption><span class="figlabel">Figure {{ loop.index }}. {{ fig.title }}.</span>{% if fig.caption %} {{ fig.caption }}{% endif %}</figcaption>
-        </figure>
-        {% endfor %}
-      </div>
-    </section>
-    {% endfor %}
+    {% for section in sections %}{{ section_block(section, loop.index) }}{% endfor %}
 
     <section class="methods">
       <h2 class="sec">Methods &amp; definitions</h2>

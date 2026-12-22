@@ -15,11 +15,15 @@ table in the same file).
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
+from runlog.domain import RaceGoal
+
 if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
     from pathlib import Path
 
 _MONTHS = {
@@ -40,21 +44,59 @@ _DAY_CELL = re.compile(r"^([A-Z][a-z]{2})\s+(\d{1,2})$")
 _PACE_BAND = re.compile(r"(\d+):(\d{2})\s*-\s*(\d+):(\d{2})")
 _PACE_SINGLE = re.compile(r"(\d+):(\d{2})\s*/km")
 _HR_BAND = re.compile(r"(\d{2,3})\s*-\s*(\d{2,3})")
-_RACE_DISTANCE = re.compile(r"RACE\s*[—-]\s*([\d.]+)\s*km")
+_HR_CAP = re.compile(r"[≤<]\s*(\d{2,3})")
+# Upper case only: "Race-pace reps" is a workout, not a race.
+_RACE = re.compile(r"\bRACE\b")
+_TEST = re.compile(r"\b(?:RACE|CHECKPOINT|TIME TRIAL|TT)\b")
+_RACE_DISTANCE = re.compile(r"([\d.]+)\s*km?\b")
+# "4×[6 min T · 90 s jog]": the brackets mark the main set, which keeps short
+# add-ons such as "6×30 s fast" out.
+_REP_SET = re.compile(r"(\d+)\s*[×x]\s*\[\s*([\d.]+)\s*(min|s)\b")
+# "1:45; last 15 min @ Marathon 4:55-5:10/km"
+_FINISH = re.compile(r"\blast\s+(\d+)\s*min\s*@(.*)")
+# "… · ~55 min" gives a workout's whole length; easy running opens with it, as
+# "60 min", "25-30 min" or "1:45".
+_TOTAL_MIN = re.compile(r"~\s*(\d+)\s*min\b")
+_LEADING_MIN = re.compile(r"^(\d+)(?:\s*-\s*\d+)?\s*min\b")
+_LEADING_CLOCK = re.compile(r"^(\d+):(\d{2})\b")
+_EASY_KIND = re.compile(r"^(?:easy|recovery|long|strides)\b", re.IGNORECASE)
 _REVISED = re.compile(r"Revised (\d{4}-\d{2}-\d{2})")
 _ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-# A session dated further than this before the plan date belongs to next year.
-_ROLLOVER_DAYS = 180
+# A plan's overview gives each block of weeks one row, "| Build | 5-8 | Jan 11 - Feb 7
+# | ... | ~6:15 → 6:45 (W8 lighter) |", with the hours of its first and last week.
+_BLOCK_DATES = re.compile(r"^([A-Z][a-z]{2} \d{1,2})\s*-\s*([A-Z][a-z]{2} \d{1,2})$")
+_BLOCK_HOURS = re.compile(r"^~\s*(\d+):(\d{2})(?:\s*→\s*(\d+):(\d{2}))?")
+_LIGHTER_WEEK = 0.8
+# Dates run forward through a plan, but may step back this far: to a table revising
+# earlier weeks, or to the start of a plan edited months after it began.
+_STEP_BACK = timedelta(days=150)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RepSet:
+    """The main set of an interval session."""
+
+    count: int
+    seconds: float  # planned length of one rep
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Finish:
+    """The faster closing stretch planned for a long run."""
+
+    seconds: float
+    pace_low_s: float | None
+    pace_high_s: float | None
 
 
 @dataclass(frozen=True)
 class PlannedSession:
     day: date
     weekday: str  # as written, e.g. "Thu"
-    kind: str  # Type cell verbatim, e.g. "Intervals (VO2)"
+    kind: str  # Type cell without markdown emphasis, e.g. "Intervals (VO2)"
     pace_low_s: float | None  # fast bound of the band, s/km
     pace_high_s: float | None  # slow bound; equals low for single targets
-    hr_low: int | None
+    hr_low: int | None  # None for a cap ("≤150"), which only sets hr_high
     hr_high: int | None
     pace_text: str  # raw cell, for "by feel" / "—" display
     hr_text: str
@@ -62,12 +104,66 @@ class PlannedSession:
     is_rest: bool
     is_race: bool
 
+    @property
+    def rep_set(self) -> RepSet | None:
+        match = _REP_SET.search(self.description)
+        if match is None:
+            return None
+        count, length, unit = match.groups()
+        return RepSet(
+            count=int(count), seconds=float(length) * (60 if unit == "min" else 1)
+        )
+
+    @property
+    def finish(self) -> Finish | None:
+        match = _FINISH.search(self.description)
+        if match is None:
+            return None
+        low, high = _parse_pace(match.group(2))
+        return Finish(
+            seconds=int(match.group(1)) * 60, pace_low_s=low, pace_high_s=high
+        )
+
+    @property
+    def minutes(self) -> float | None:
+        """Planned length of the whole session; None when it is given in km."""
+        text = _normalize_dashes(self.description).strip()
+        if clock := _LEADING_CLOCK.match(text):
+            return float(int(clock.group(1)) * 60 + int(clock.group(2)))
+        length = _TOTAL_MIN.search(text) or _LEADING_MIN.match(text)
+        return float(length.group(1)) if length else None
+
+    @property
+    def is_easy(self) -> bool:
+        """Easy, recovery or long running, as opposed to a workout or a race."""
+        return _EASY_KIND.match(self.kind) is not None
+
+    @property
+    def test_distance_m(self) -> float | None:
+        """Distance of a race, checkpoint or time trial; None for anything else."""
+        distance = _RACE_DISTANCE.search(self.kind) if _TEST.search(self.kind) else None
+        return float(distance.group(1)) * 1000 if distance else None
+
+    @property
+    def is_hr_capped(self) -> bool:
+        """Easy running led by a heart-rate ceiling, so any slower pace is fine."""
+        return self.hr_low is None and self.hr_high is not None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OutlinedWeek:
+    """A week the plan gives hours for, but no dated sessions yet."""
+
+    monday: date
+    minutes: float
+
 
 @dataclass(frozen=True)
 class PlanSchedule:
     path: Path
     plan_date: date
     sessions: tuple[PlannedSession, ...]  # date-sorted
+    outline: tuple[OutlinedWeek, ...] = ()
 
     def session_on(self, day: date) -> PlannedSession | None:
         return next((s for s in self.sessions if s.day == day), None)
@@ -77,12 +173,17 @@ class PlanSchedule:
         return next((s for s in self.sessions if s.is_race), None)
 
     @property
-    def race_distance_m(self) -> float | None:
+    def race_goal(self) -> RaceGoal | None:
         race = self.race
-        if race is None:
+        distance_m = race.test_distance_m if race else None
+        if race is None or distance_m is None:
             return None
-        match = _RACE_DISTANCE.search(race.kind)
-        return float(match.group(1)) * 1000 if match else None
+        pace_s = race.pace_low_s
+        return RaceGoal(
+            day=race.day,
+            distance_m=distance_m,
+            target_s=pace_s * distance_m / 1000 if pace_s is not None else None,
+        )
 
 
 def find_active_plan(plans_dir: Path) -> Path | None:
@@ -124,18 +225,22 @@ def _parse_hr(cell: str) -> tuple[int | None, int | None]:
     band = _HR_BAND.search(text)
     if band:
         return int(band.group(1)), int(band.group(2))
-    return None, None
+    cap = _HR_CAP.search(text)
+    return None, int(cap.group(1)) if cap else None
 
 
-def _parse_day(cell: str, anchor: date) -> date | None:
-    """Resolve "Jul 23" against the plan's year, rolling Dec->Jan forward."""
+def _parse_day(cell: str, near: date) -> date | None:
+    """Resolve "Jul 23" to the first such day from ``_STEP_BACK`` before ``near``."""
     match = _DAY_CELL.match(cell.strip())
     if match is None or match.group(1) not in _MONTHS:
         return None
-    day = date(anchor.year, _MONTHS[match.group(1)], int(match.group(2)))
-    if (anchor - day).days > _ROLLOVER_DAYS:
-        return date(anchor.year + 1, day.month, day.day)
-    return day
+    month, number = _MONTHS[match.group(1)], int(match.group(2))
+    days = (
+        date(year, month, number)
+        for year in (near.year - 1, near.year, near.year + 1)
+        if 1 <= number <= monthrange(year, month)[1]
+    )
+    return next((day for day in days if day >= near - _STEP_BACK), None)
 
 
 def _plan_date(text: str, fallback: date) -> date:
@@ -149,19 +254,65 @@ def _plan_date(text: str, fallback: date) -> date:
     return fallback
 
 
+def _cells(line: str) -> list[str]:
+    """The cells of a table row, without emphasis; none for any other line."""
+    if not line.lstrip().startswith("|"):
+        return []
+    return [
+        cell.strip() for cell in line.replace("**", "").strip().strip("|").split("|")
+    ]
+
+
+def _session_rows(
+    text: str, plan_date: date
+) -> Iterator[tuple[int, date, Sequence[str]]]:
+    """Each dated session row: its line in the text, its day and its cells."""
+    # Each row is dated from the one before it: the plan date moves with every edit,
+    # so on its own it would send December's sessions to the wrong year in January.
+    near = plan_date
+    for number, line in enumerate(text.splitlines()):
+        cells = _cells(line)
+        day = _parse_day(cells[0], near) if len(cells) >= 6 else None
+        if day is not None:
+            near = day
+            yield number, day, cells
+
+
+def session_days(text: str, plan_date: date) -> dict[int, date]:
+    """The day of every session row, by its line in the text."""
+    return {number: day for number, day, _cells in _session_rows(text, plan_date)}
+
+
+def _outlined_weeks(cells: Sequence[str], near: date) -> list[OutlinedWeek]:
+    """The weeks of an overview row; none when the row isn't one."""
+    dates = [m for c in cells if (m := _BLOCK_DATES.match(_normalize_dashes(c)))]
+    hours = [m for c in cells if (m := _BLOCK_HOURS.match(c))]
+    if not dates or not hours:
+        return []
+    first = _parse_day(dates[0].group(1), near)
+    last = _parse_day(dates[0].group(2), first) if first else None
+    if first is None or last is None or last < first:
+        return []
+    monday = first - timedelta(days=first.weekday())
+    count = (last - monday).days // 7 + 1
+    from_h, from_min, to_h, to_min = hours[0].groups()
+    opening = int(from_h) * 60 + int(from_min)
+    closing = int(to_h) * 60 + int(to_min) if to_h else opening
+    step = (closing - opening) / max(count - 1, 1)
+    minutes = [opening + step * n for n in range(count)]
+    if "lighter" in hours[0].string:
+        minutes[-1] *= _LIGHTER_WEEK
+    return [
+        OutlinedWeek(monday=monday + timedelta(weeks=n), minutes=length)
+        for n, length in enumerate(minutes)
+    ]
+
+
 def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
     """Extract every dated session row; non-matching lines are ignored."""
     plan_date = _plan_date(text, fallback_date)
     by_day: dict[date, PlannedSession] = {}
-    for line in text.splitlines():
-        if not line.lstrip().startswith("|"):
-            continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) < 6:
-            continue
-        day = _parse_day(cells[0], plan_date)
-        if day is None:
-            continue
+    for _number, day, cells in _session_rows(text, plan_date):
         kind = cells[2]
         pace_low, pace_high = _parse_pace(cells[3])
         hr_low, hr_high = _parse_hr(cells[4])
@@ -177,10 +328,19 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
             hr_text=cells[4],
             description=cells[5],
             is_rest="rest" in kind.lower(),
-            is_race=kind.upper().startswith("RACE"),
+            is_race=_RACE.search(kind) is not None,
         )
+    dated = {day - timedelta(days=day.weekday()) for day in by_day}
+    outline = {
+        week.monday: week
+        for line in text.splitlines()
+        for week in _outlined_weeks(_cells(line), plan_date)
+    }
     return PlanSchedule(
         path=path,
         plan_date=plan_date,
         sessions=tuple(sorted(by_day.values(), key=lambda s: s.day)),
+        outline=tuple(
+            week for day, week in sorted(outline.items()) if day not in dated
+        ),
     )

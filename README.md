@@ -56,8 +56,10 @@ python3 -m runlog plan --goal 5k --date 2026-09-01 \
         --days mon,wed,sat --dry-run                         # 6. training plan
 ```
 
-Once set up, `runlog sync` refreshes all sources in order (Strava → Apple →
-link) and prints status; add `--report` to regenerate the report.
+Once set up, download a fresh export from each service and run `runlog weekly`: it
+imports both, grades the week against the plan and rebuilds the report. With Strava
+API access, `runlog sync` refreshes all sources in order (Strava → Apple → link)
+instead and prints status; add `--report` to regenerate the report.
 
 ---
 
@@ -85,7 +87,11 @@ link) and prints status; add `--report` to regenerate the report.
 ### Analysis and daily use
 
 - **`report`** — compute analytics, render ~40 PNG charts, and write a
-  single-file `report.html` plus a terminal summary (see *Methods* below).
+  single-file `report.html` plus a terminal summary (see *Methods* below). With a
+  goal race in the plan it opens on the road to that goal: every race and time
+  trial against the line to the target time, a prediction for each test made only
+  from the runs before it, heart rate at the same treadmill speeds in between, and
+  the plan's load run forward to race day: fitness, form and ACWR week by week.
   `--since DATE` limits the window, `--weeks N` the summary length,
   `--min-distance KM` drops aborted starts, and `--hr-max BPM` overrides the
   configured max.
@@ -93,18 +99,31 @@ link) and prints status; add `--report` to regenerate the report.
   yesterday's load (TRIMP percentile, TSB, ACWR), today's planned session, an
   updating race forecast, and a deterministic **go / easy / rest** call.
 - **`last`** — analyses the most recent run (km and HR-zone splits, GAP,
-  negative split) and grades its pace and HR against the planned bands
-  (`IN BAND` / `FAST OF BAND` / …), flagging new records.
+  negative split) and grades the part the plan is about — the reps, or the
+  steady running and a faster finish — against the planned pace and HR
+  (`IN BAND` / `FASTER` / `OVER CAP` / …), flagging new records.
+- **`weekly`** — the Sunday review. Imports the newest Strava and Apple exports
+  found in `~/Downloads` (`--downloads DIR` for another folder), then lists every
+  planned session of the last finished week and the current one as done, moved,
+  missed or still to do, each graded like `last`, rebuilds the report from
+  `analysis_since` in `athlete.toml` and prints whether the goal race is on track,
+  new paces after a test, and where the rest of the plan leads.
+  A session run on another day is recognised by its reps or its length.
+- **`paces`** — after a race or time trial, proposes new threshold and VO2 bands
+  with their treadmill speeds. The test suggests them, the last two sessions in each
+  zone decide: a faster band waits while one of them didn't go to plan, a slower one
+  needs both. `--apply` puts them in the plan's coming sessions and keeps a copy of
+  the plan as it was; without it nothing changes.
 - **`limiters`** — a deterministic, no-LLM diagnosis that ranks what caps
-  performance across four axes — **engine** (aerobic ceiling: VDOT trend, and
-  under-expression when watch VO2max outruns race-derived VDOT), **speed**
-  (short efforts against the critical-speed curve), **durability** (efficiency
+  performance across four axes — **engine** (aerobic ceiling: VDOT trend over
+  recent races and time trials), **speed** (short efforts against the
+  critical-speed curve, once one was all-out), **durability** (efficiency
   fade, decoupling, Riegel exponent), and **structure** (polarization, monotony,
   ACWR, consistency) — each scored to a common 0–3 severity with a
   research-anchored reason and a prescription. A confidence flag gates the read
   on data sufficiency.
 
-`today`, `last`, and `limiters` need no API; the first two take `--plan PATH`
+None of these need an API; all but `report` and `limiters` take `--plan PATH`
 (default: newest in `data/plans/`).
 
 ### Planning

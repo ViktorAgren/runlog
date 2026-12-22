@@ -17,6 +17,7 @@ from runlog.domain import (
     SourceId,
     StreamPoint,
 )
+from runlog.plan.schedule import parse_schedule
 
 
 def _add_run(
@@ -111,6 +112,7 @@ def test_advanced_section_renders_cs_and_readiness() -> None:
     # CS 3k time = (3000 - 200) / 5 = 560 s = 9:20; r=0.3 -> ~9% of variance.
     assert "Critical speed 5.00 m/s  (D' 200 m, r=1.00)" in text
     assert "CS 3k   9:20" in text
+    assert "CS 10k" not in text  # twice the longest effort the line was fitted on
     assert "Readiness      72/100  (2026-06-20, 40-60 normal)" in text
     assert (
         "r=+0.30 [+0.04, +0.52] p=.024, n=52 "
@@ -159,7 +161,6 @@ def test_energy_section_empty_without_estimate() -> None:
 
 
 def test_records_section_with_forecast() -> None:
-    from runlog.analyze.forecast import RaceForecast
     from runlog.analyze.records import RecordEvent
 
     events = [
@@ -169,23 +170,17 @@ def test_records_section_with_forecast() -> None:
             date(2025, 8, 31), "longest_run", "all_time", 17.0, "Longest run 17.0 km"
         ),
     ]
-    fc = RaceForecast(
-        date(2026, 8, 30), 3000.0, 761.0, 742.0, 785.0, "trend", 11, 740.0
-    )
-    text = summary.records_section(events, fc)
+    text = summary.records_section(events, "3 km on 2026-08-30 (44 d): 12:41")
 
     assert "Records & racing" in text
     assert "1k            3:41  (2026-05-10)" in text
     assert "5k            23:12  (2026-07-09)" in text
     assert "Longest run   17.0 km  (2025-08-31)" in text
-    assert (
-        "Race forecast  3 km on 2026-08-30: 12:41  (95% CI 12:22-13:05, trend n=11)"
-        in text
-    )
+    assert "Race forecast  3 km on 2026-08-30 (44 d): 12:41" in text
 
 
 def test_records_section_empty_without_events() -> None:
-    assert summary.records_section([], None) == ""
+    assert summary.records_section([], "") == ""
 
 
 def test_report_run_writes_charts_and_summary(tmp_path: Path) -> None:
@@ -328,6 +323,50 @@ def test_report_run_emits_pacing_trends_for_continuous_runs(tmp_path: Path) -> N
     assert all(p.exists() for p in result.charts)
 
 
+def test_report_run_opens_on_the_road_to_the_plans_race(tmp_path: Path) -> None:
+    db_path = tmp_path / "runlog.db"
+    conn = store.connect(db_path)
+    store.init_db(conn)
+    for day, metres, seconds in ((1, 5000.0, 1250), (20, 10000.0, 2600)):
+        store.store_record(
+            conn,
+            ActivityRecord(
+                activity=Activity(
+                    source="strava",
+                    source_id=SourceId(f"test-{day}"),
+                    sport_type="Run",
+                    start_time_utc=datetime(2026, 6, day, 7, tzinfo=UTC),
+                    distance_m=metres,
+                    moving_s=seconds,
+                    avg_pace_s_per_km=seconds / metres * 1000,
+                ),
+                stream=tuple(
+                    StreamPoint(offset_s=t, distance_m=metres * t / seconds)
+                    for t in range(seconds + 1)
+                ),
+            ),
+        )
+    conn.close()
+    plan = parse_schedule(
+        "# Plan 2026-06-08\n"
+        "| Jun 8 | Mon | Easy | 6:00-6:30/km | ≤150 | 40 min |\n"
+        "| Aug 2 | Sun | 10k RACE | 4:06/km | max | go |\n",
+        Path("plan.md"),
+        date(2026, 6, 8),
+    )
+
+    result = report.run(db_path, tmp_path / "out", schedule=plan)
+
+    assert result.report_html is not None and result.gallery_html is not None
+    html = result.report_html.read_text()
+    assert (
+        result.road_text.splitlines()[0],
+        "road_to_goal.svg" in {path.name for path in result.charts},
+        '<button class="tab active" data-tab="road"' in html,
+        "Tests against the line to the goal" in result.gallery_html.read_text(),
+    ) == ("ROAD TO 41:00 — BEHIND", True, True, True)
+
+
 def test_ensemble_race_predictions_empty_without_efforts() -> None:
     conn = store.connect(":memory:")  # type: ignore[arg-type]
     store.init_db(conn)
@@ -361,23 +400,9 @@ def test_ensemble_race_predictions_are_monotonic_in_distance() -> None:
     assert preds["5k"] < preds["10k"] < preds["Half"]
 
 
-def test_race_outlook_formats_distance_day_and_ci() -> None:
-    from runlog.analyze.forecast import RaceForecast
-
-    fc = RaceForecast(
-        race_day=date(2026, 12, 6),
-        distance_m=10000.0,
-        predicted_s=2576.0,  # 42:56
-        ci_low_s=2500.0,  # 41:40
-        ci_high_s=2650.0,  # 44:10
-        method="trend",
-        n_weeks=12,
-        current_best_s=2600.0,
-    )
-    assert report._race_outlook(fc, date(2026, 11, 22)) == (
-        "10 km on 2026-12-06 (14 d): 42:56 (95% CI 41:40–44:10)"
-    )
-    assert report._race_outlook(None, date(2026, 11, 22)) == ""
+def test_vdot_race_context_prints_times_worth_the_headline_vdot() -> None:
+    # Daniels' printed tables have 19:57 and 41:21 for VDOT 50.
+    assert report._vdot_race_context(50.0) == "worth 5k 19:56 · 10k 41:20"
 
 
 def test_today_plan_surfaces_guidance_without_a_plan() -> None:

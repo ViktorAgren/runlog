@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from runlog.analyze import metrics
+from runlog.analyze.analytics import EffortRecord
 from runlog.db import store
 from runlog.domain import Activity, ActivityRecord, Lap, SourceId, StreamPoint
 from runlog.plan.progress import (
@@ -17,6 +18,7 @@ from runlog.plan.progress import (
     build_progress,
     interval_summary,
     work_pace_s_per_km,
+    work_reps,
     workout_detail,
 )
 
@@ -132,6 +134,15 @@ def _add_run_with_laps(
             laps=laps,
             stream=stream,
         ),
+    )
+
+
+def test_workout_detail_holds_the_runs_best_efforts(conn: sqlite3.Connection) -> None:
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC))
+    run = metrics.canonical_run_activities(conn)[0]
+    detail = workout_detail(conn, run, hr_max=190.0)
+    assert detail.efforts[-1] == EffortRecord(
+        "1k", 1000.0, 334.0, date(2026, 6, 1), avg_hr=150.0
     )
 
 
@@ -298,6 +309,23 @@ def test_interval_summary_splits_work_from_recovery() -> None:
         hr_drift=4.0,
         pace_cv=0.7,
     )
+
+
+def test_work_reps_skips_untracked_and_short_laps() -> None:
+    untracked = LapSplit(
+        index=6, seconds=300, distance_m=0.0, pace_s_per_km=None, avg_hr=150.0
+    )
+    laps = (
+        _lap(0, 2500.0, 360.0, 130.0, 160.0),  # warm-up
+        _lap(1, 1000.0, 240.0, 165.0, 180.0),
+        _lap(2, 150.0, 600.0, 150.0, 150.0),  # jog under 200 m
+        _lap(3, 1000.0, 241.0, 168.0, 182.0),
+        _lap(4, 150.0, 600.0, 150.0, 150.0),
+        _lap(5, 130.0, 225.0, 160.0, 190.0),  # 30 s rep
+        untracked,
+        _lap(7, 1200.0, 450.0, 137.0, 155.0),  # cool-down
+    )
+    assert work_reps(laps) == (laps[1], laps[3])
 
 
 def test_interval_summary_none_without_recovery_between_reps() -> None:

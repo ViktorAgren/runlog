@@ -34,7 +34,7 @@ _EASY_FRACTION = 50.0
 # Rep-set detection: ignore sub-200 m transition laps, and treat every lap
 # within 15% of the fastest lap's pace as a "work" rep (warm-up, jogs and
 # cool-down are all clearly slower, so this isolates the reps).
-_MIN_REP_M = 200.0
+MIN_REP_M = 200.0
 _REP_PACE_TOLERANCE = 1.15
 
 
@@ -81,6 +81,7 @@ class WorkoutDetail:
     avg_stride_length_m: float | None = None
     cardiac_drift_pct: float | None = None  # +ve = HR drifted up for same pace
     running_economy: float | None = None  # m/s per watt
+    efforts: tuple[analytics.EffortRecord, ...] = ()  # fastest at each distance
 
 
 @dataclass(frozen=True)
@@ -171,7 +172,7 @@ def _classify(zones: tuple[float, float, float] | None) -> str:
     return "Moderate"
 
 
-def _laps(
+def lap_splits(
     conn: sqlite3.Connection, run: Run, stream: list[streams.StreamSample]
 ) -> tuple[LapSplit, ...]:
     """Stored lap splits for a run with at least two laps.
@@ -212,7 +213,7 @@ def _laps(
 def work_pace_s_per_km(laps: tuple[LapSplit, ...]) -> float | None:
     """Distance-weighted pace of the work laps alone, or None without clear laps.
 
-    Keeps laps of at least ``_MIN_REP_M`` within ``_REP_PACE_TOLERANCE`` of the
+    Keeps laps of at least ``MIN_REP_M`` within ``_REP_PACE_TOLERANCE`` of the
     fastest, so warm-up, cool-down and recovery jogs drop out and a structured
     session's pace reflects the reps, not the whole workout.
     """
@@ -221,7 +222,7 @@ def work_pace_s_per_km(laps: tuple[LapSplit, ...]) -> float | None:
         if (
             lap.pace_s_per_km is not None
             and lap.distance_m is not None
-            and lap.distance_m >= _MIN_REP_M
+            and lap.distance_m >= MIN_REP_M
         ):
             paced.append((lap.distance_m, lap.pace_s_per_km))
     if not paced:
@@ -247,7 +248,7 @@ def _rep_set_stats(
         for lap in laps
         if lap.pace_s_per_km is not None
         and lap.distance_m is not None
-        and lap.distance_m >= _MIN_REP_M
+        and lap.distance_m >= MIN_REP_M
     ]
     if len(reps) < 3:
         return None, None
@@ -296,43 +297,49 @@ def _interval_group(label: str, laps: Sequence[LapSplit]) -> IntervalGroup:
     )
 
 
-def interval_summary(laps: tuple[LapSplit, ...]) -> IntervalSummary | None:
-    """Split a structured session's laps into work reps and the recovery between.
-
-    Work reps are laps of at least ``_MIN_REP_M`` within ``_REP_PACE_TOLERANCE`` of
-    the fastest; recovery is the slower laps sitting between the first and last
-    work rep (warm-up and cool-down are excluded). Returns ``None`` when there is
-    no clear rep set.
-    """
-    candidates = [
-        (i, lap)
+def _work_positions(laps: tuple[LapSplit, ...]) -> list[int]:
+    paced = [
+        (i, lap.pace_s_per_km)
         for i, lap in enumerate(laps)
         if lap.pace_s_per_km is not None
         and lap.distance_m is not None
-        and lap.distance_m >= _MIN_REP_M
+        and lap.distance_m >= MIN_REP_M
     ]
-    if len(candidates) < 3:
-        return None
-    fastest = min(lap.pace_s_per_km for _, lap in candidates if lap.pace_s_per_km)
-    work = [
-        (i, lap)
-        for i, lap in candidates
-        if lap.pace_s_per_km is not None
-        and lap.pace_s_per_km <= fastest * _REP_PACE_TOLERANCE
-    ]
-    if len(work) < 2:
-        return None
-    positions = {i for i, _ in work}
-    first, last = min(positions), max(positions)
-    recovery = [laps[i] for i in range(first, last + 1) if i not in positions]
+    if len(paced) < 3:
+        return []
+    fastest = min(pace for _, pace in paced)
+    work = [i for i, pace in paced if pace <= fastest * _REP_PACE_TOLERANCE]
     # Without recovery laps between the reps this is a steady run auto-split into
     # km laps, not an interval session — the work/recovery contrast is the point.
-    if not recovery:
+    return work if len(work) < work[-1] - work[0] + 1 else []
+
+
+def work_reps(laps: tuple[LapSplit, ...]) -> tuple[LapSplit, ...]:
+    """The work reps of a structured session; empty when there is no clear rep set.
+
+    Work reps are laps of at least ``MIN_REP_M`` within ``_REP_PACE_TOLERANCE`` of
+    the fastest, with slower laps between them.
+    """
+    return tuple(laps[i] for i in _work_positions(laps))
+
+
+def interval_summary(laps: tuple[LapSplit, ...]) -> IntervalSummary | None:
+    """Split a structured session's laps into work reps and the recovery between.
+
+    Recovery is the slower laps sitting between the first and last work rep
+    (warm-up and cool-down are excluded). Returns ``None`` when there is no clear
+    rep set.
+    """
+    positions = _work_positions(laps)
+    if not positions:
         return None
+    between = range(positions[0], positions[-1] + 1)
     hr_drift, pace_cv = _rep_set_stats(laps)
     return IntervalSummary(
-        work=_interval_group("Work", [lap for _, lap in work]),
-        recovery=_interval_group("Recovery", recovery),
+        work=_interval_group("Work", [laps[i] for i in positions]),
+        recovery=_interval_group(
+            "Recovery", [laps[i] for i in between if i not in positions]
+        ),
         hr_drift=hr_drift,
         pace_cv=pace_cv,
     )
@@ -345,7 +352,7 @@ def workout_detail(
     zones = _zone_pcts(stream, hr_max, hr_rest) if stream else None
     pacing = streams.pacing_stats(stream) if stream else None
     climb = streams.climb_stats(stream) if stream else None
-    laps = _laps(conn, run, stream)
+    laps = lap_splits(conn, run, stream)
     rep_hr_drift, rep_pace_cv = _rep_set_stats(laps)
     return WorkoutDetail(
         day=run.start.date(),
@@ -374,6 +381,7 @@ def workout_detail(
         avg_stride_length_m=run.avg_stride_length_m,
         cardiac_drift_pct=physiology.cardiac_drift_pct(stream) if stream else None,
         running_economy=metrics.running_economy(run),
+        efforts=tuple(analytics.best_effort_records(conn, [run])),
     )
 
 
@@ -421,8 +429,9 @@ def build_progress(
     hr_max_value = hr_max if hr_max else metrics.estimated_hr_max(hr_samples)
     hr_rest_value = hr_rest if hr_rest is not None else metrics.resting_hr_median(conn)
     daily_load = analytics.daily_trimp(all_runs, hr_max_value, hr_rest_value, sex)
-    pmc = analytics.performance_management(daily_load)
-    acwr = analytics.acwr_series(daily_load)
+    known = queries.health_data_through(conn)
+    pmc = analytics.performance_management(daily_load, known)
+    acwr = analytics.acwr_series(daily_load, known)
     ef_trend = analytics.linear_trend(analytics.efficiency_factor(window))
     intensity = physiology.training_intensity_distribution(
         conn, window, hr_max_value, hr_rest_value
@@ -450,7 +459,7 @@ def build_progress(
         ctl_start=_ctl_at(pmc, start),
         ctl_now=round(pmc[-1].fitness, 1) if pmc else None,
         atl_now=round(pmc[-1].fatigue, 1) if pmc else None,
-        tsb_now=round(pmc[-1].form, 1) if pmc else None,
+        tsb_now=round(pmc[-1].next_form, 1) if pmc else None,
         acwr_now=acwr[-1][1] if acwr else None,
         efficiency_trend_per_month=(
             round(ef_trend.per_30_days, 4) if ef_trend else None

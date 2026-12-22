@@ -16,9 +16,11 @@ from runlog.analyze.report_model import (
     FigureRef,
     Kpi,
     ReportModel,
+    RoadPage,
     Section,
     StatsRow,
     StatsTable,
+    Table,
     TodayPlan,
 )
 
@@ -144,6 +146,60 @@ def test_render_embeds_figures_and_kpis(tmp_path: Path) -> None:
         'class="sig"' in html,  # the significant row carries the accent
     )
     assert checks == (True, True, True, True, True, True, True)
+
+
+def _road_page() -> RoadPage:
+    return RoadPage(
+        title="Road to 41:00",
+        standing="ON TRACK",
+        tone="good",
+        notes=("Your 10k on 2 Jul took 41:50.",),
+        sections=(
+            Section(
+                "Tests",
+                "Every result over 10 km.\nThe line asks for more.",
+                [FigureRef("The line", "training/road_to_goal.svg")],
+                Table(header=("Date", "Result"), rows=(("2 Jul", "41:50"),)),
+            ),
+        ),
+    )
+
+
+def test_render_opens_on_the_road_page(tmp_path: Path) -> None:
+    _write_figure(tmp_path, "training/road_to_goal.svg")
+    model = ReportModel(
+        title="Report",
+        subtitle="",
+        generated_at="",
+        kpis=[],
+        sections=[],
+        road=_road_page(),
+    )
+    html = html_report.render(model, tmp_path).read_text(encoding="utf-8")
+    page = html[html.index('<div id="road"') : html.index('<div id="overview"')]
+    assert [
+        '<button class="tab active" data-tab="road"' in html,
+        '<button class="tab" data-tab="overview"' in html,
+        '<div id="overview" class="panel" hidden>' in html,
+        '<div class="standing good">' in page,
+        "<p>Your 10k on 2 Jul took 41:50.</p>" in page,
+        '<p class="narrative">Every result over 10 km.</p>' in page,
+        '<p class="narrative">The line asks for more.</p>' in page,
+        '<td class="num">2 Jul</td><td class="num">41:50</td>' in page,
+        "<svg" in page,
+    ] == [True] * 9
+
+
+def test_render_opens_on_the_report_without_a_goal_race(tmp_path: Path) -> None:
+    model = ReportModel(
+        title="Report", subtitle="", generated_at="", kpis=[], sections=[]
+    )
+    html = html_report.render(model, tmp_path).read_text(encoding="utf-8")
+    assert [
+        'data-tab="road"' in html,
+        '<button class="tab active" data-tab="overview"' in html,
+        '<div id="overview" class="panel">' in html,
+    ] == [False, True, True]
 
 
 def test_render_includes_activities_tab_and_rows(tmp_path: Path) -> None:

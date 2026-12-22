@@ -19,15 +19,18 @@ Commands:
                                 morning readiness + planned-session card
     last [--plan PATH] [--hr-max N]
                                 post-run analysis of the latest run vs the plan
+    paces [--plan PATH] [--hr-max N] [--apply]
+                                new threshold and VO2 paces after a test; --apply
+                                puts them in the plan and keeps a copy of it
     limiters [--hr-max N]       rank your performance limiter (engine/speed/
                                 durability/structure) + what to train next
     plan --goal G --date D --days mon,wed,sat [--target-time T]
          [--max-distance KM] [--max-time MIN] [--dry-run]
                                 generate an AI training plan (needs API key;
                                 --dry-run prints the prompt instead)
-    weekly [--no-review] [--dry-run]
-                                Sunday loop: sync + report, then plan-review the
-                                active plan (auto-resolves plan and block start)
+    weekly [--downloads DIR] [--plan PATH] [--hr-max N]
+                                Sunday review: import the newest exports, grade
+                                the week against the plan, rebuild the report
 """
 
 from __future__ import annotations
@@ -39,12 +42,13 @@ from typing import TYPE_CHECKING
 
 from runlog.config import load_athlete_config, load_strava_credentials, resolve_paths
 from runlog.db import store
-from runlog.ingest import apple_ingest, link, runna_ingest, strava_ingest
+from runlog.ingest import apple_ingest, downloads, link, runna_ingest, strava_ingest
 from runlog.sources.strava import auth
 
 if TYPE_CHECKING:
     import sqlite3
 
+    from runlog.coach.paces import Proposal
     from runlog.config import AthleteConfig, Paths
     from runlog.plan.schedule import PlanSchedule
 
@@ -467,39 +471,117 @@ def _cmd_plan_review(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_weekly(args: argparse.Namespace) -> int:
-    """Sunday loop: sync every source, rebuild the report, then AI plan-review.
+def _announce(service: str, export: Path | None, folder: Path) -> None:
+    if export is None:
+        print(f"{service}: no export in {folder}, using what is already imported.")
+        return
+    saved = datetime.fromtimestamp(export.stat().st_mtime)
+    print(f"{service}: importing {export.name}, saved {saved:%a %-d %b}", flush=True)
 
-    Reuses the sync (+report) and plan-review commands; the active plan and its
-    block-start date (its first dated session) are resolved automatically.
-    """
-    from runlog.plan import schedule
 
-    rc = _cmd_sync(argparse.Namespace(apple=args.apple, runna=args.runna, report=True))
-    if rc != 0 or args.no_review:
-        return rc
+def _import_downloads(conn: sqlite3.Connection, paths: Paths, folder: Path) -> None:
+    """Import the newest exports; Apple last, to add its HR and running form."""
+    found = downloads.newest_exports(folder)
+    _announce("Strava", found.strava, folder)
+    if found.strava is not None:
+        strava_ingest.import_bulk_archive(conn, paths, found.strava)
+    _announce("Apple", found.apple, folder)
+    if found.apple is not None:
+        apple_ingest.import_export(conn, paths, found.apple)
+    link.link_activities(conn)
+    link.link_runna_apple(conn)
 
-    active = schedule.find_active_plan(resolve_paths().data_dir / "plans")
-    if active is None:
-        print("\nNo plan in data/plans yet; skipping review.")
-        return 0
-    sched = schedule.load_schedule(active)
-    if not sched.sessions:
-        print(f"\n{active.name} has no dated sessions; skipping review.")
-        return 0
 
-    start = sched.sessions[0].day
-    print(f"\nReviewing {active.name} from block start {start.isoformat()}:\n")
-    return _cmd_plan_review(
-        argparse.Namespace(
-            plan=str(active),
-            start=start.isoformat(),
-            hr_max=args.hr_max,
-            out=None,
-            model=args.model,
-            dry_run=args.dry_run,
-        )
+def _cmd_paces(args: argparse.Namespace) -> int:
+    """Propose paces after a test, and put them in the plan only when told to."""
+    from runlog.analyze import metrics, race
+    from runlog.coach import daily, paces, render
+
+    schedule = _resolve_schedule(args.plan)
+    if schedule is None or not schedule.sessions:
+        print("No plan with dated sessions in data/plans.")
+        return 1
+    conn = _open_db()
+    cfg = load_athlete_config()
+    hr_max, hr_rest = _hr_from(args, cfg)
+    today = date.today()
+    runs = metrics.canonical_run_activities(conn, since=cfg.analysis_since)
+    proposal = paces.propose(
+        schedule,
+        race.race_tests(conn, runs),
+        daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest),
+        today,
     )
+    if proposal is None:
+        print(paces.waiting(schedule, today))
+        return 0
+    print(render.render_paces(proposal, hr_max))
+    if args.apply:
+        return _apply_paces(schedule, proposal, today)
+    if command := paces.how_to_apply(proposal):
+        print(command)
+    return 0
+
+
+def _apply_paces(schedule: PlanSchedule, proposal: Proposal, today: date) -> int:
+    """Rewrite the plan with the proposed bands, keeping a copy of it as it was."""
+    from runlog.coach import paces
+    from runlog.plan.revise import PlanRevisionError, revise
+
+    changes = paces.changes(proposal)
+    if not changes:
+        print("Nothing to change in the plan.")
+        return 0
+    path = schedule.path
+    text = path.read_text(encoding="utf-8")
+    try:
+        revised = revise(text, schedule, changes, today, paces.reason(proposal))
+    except PlanRevisionError as exc:
+        print(f"Plan not changed: {exc}.")
+        return 1
+    # Not a .md name, or the copy could be picked up as the newest plan.
+    backup = path.with_name(f"{path.name}.{datetime.now():%Y%m%d-%H%M%S}.bak")
+    backup.write_text(text, encoding="utf-8")
+    path.write_text(revised, encoding="utf-8")
+    print(f"Updated {path}. The version before is {backup.name}.")
+    return 0
+
+
+def _cmd_weekly(args: argparse.Namespace) -> int:
+    """Import the newest exports, grade the week and rebuild the report."""
+    from runlog.analyze import report
+    from runlog.coach import render, weekly
+
+    paths = resolve_paths()
+    conn = _open_db()
+    cfg = load_athlete_config(paths)
+    hr_max, hr_rest = _hr_from(args, cfg)
+    schedule = _resolve_schedule(args.plan)
+
+    _import_downloads(conn, paths, Path(args.downloads))
+    if schedule is None:
+        print("\nNo plan in data/plans to review the week against.")
+    else:
+        card = weekly.build_weekly(
+            conn, schedule, date.today(), hr_max=hr_max, hr_rest=hr_rest
+        )
+        print(f"\n{render.render_weekly(card)}")
+
+    print("\nBuilding the report...", flush=True)
+    result = report.run(
+        paths.db_path,
+        paths.data_dir / "reports",
+        since=cfg.analysis_since,
+        hr_max=hr_max,
+        hr_rest=hr_rest,
+        sex=cfg.sex,
+        athlete=cfg.demographics(),
+        schedule=schedule,
+    )
+    if result.road_text:
+        print(f"\n{result.road_text}\n")
+    print(f"Report: {result.report_html}")
+    return 0
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
@@ -622,6 +704,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     last_cmd.set_defaults(func=_cmd_last)
 
+    paces_cmd = sub.add_parser(
+        "paces", help="new threshold and VO2 paces after a race or time trial"
+    )
+    paces_cmd.add_argument(
+        "--plan", help="plan markdown path (default: newest in data/plans)"
+    )
+    paces_cmd.add_argument(
+        "--apply", action="store_true", help="put the proposed paces in the plan"
+    )
+    paces_cmd.add_argument(
+        "--hr-max", type=float, help="your true max HR (overrides athlete.toml)"
+    )
+    paces_cmd.set_defaults(func=_cmd_paces)
+
     limiters_cmd = sub.add_parser(
         "limiters", help="rank what's limiting your performance and what to train"
     )
@@ -703,29 +799,18 @@ def _build_parser() -> argparse.ArgumentParser:
 
     weekly_cmd = sub.add_parser(
         "weekly",
-        help="Sunday loop: sync all sources, rebuild the report, then plan-review",
+        help="import the newest exports, grade the week and rebuild the report",
     )
     weekly_cmd.add_argument(
-        "--apple", help="Apple export ZIP (default: the archived export)"
+        "--downloads",
+        default=str(Path.home() / "Downloads"),
+        help="folder holding the Strava and Apple export ZIPs (default ~/Downloads)",
     )
     weekly_cmd.add_argument(
-        "--runna", help="Runna export ZIP (default: the newest archived export)"
+        "--plan", help="plan markdown path (default: newest in data/plans)"
     )
     weekly_cmd.add_argument(
         "--hr-max", type=float, help="your true max HR (overrides athlete.toml)"
-    )
-    weekly_cmd.add_argument(
-        "--model", default="claude-opus-4-8", help="Claude model for the review"
-    )
-    weekly_cmd.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="print the review prompt instead of calling the API (no key/credits)",
-    )
-    weekly_cmd.add_argument(
-        "--no-review",
-        action="store_true",
-        help="stop after sync + report; skip the AI plan-review",
     )
     weekly_cmd.set_defaults(func=_cmd_weekly)
 

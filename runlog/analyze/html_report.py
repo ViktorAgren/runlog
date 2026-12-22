@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from runlog.analyze.activities_view import ActivityDetail, ActivityRow
-    from runlog.analyze.report_model import ReportModel
+    from runlog.analyze.report_model import ReportModel, Section
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 
@@ -49,10 +49,10 @@ def _inline_svg(path: Path) -> str:
     return text[start:] if start != -1 else text
 
 
-def _inline_sections(model: ReportModel, out_dir: Path) -> list[dict[str, Any]]:
+def _inline_sections(listed: Sequence[Section], out_dir: Path) -> list[dict[str, Any]]:
     """Each section with its existing figures inlined as SVG; empty ones dropped."""
     sections: list[dict[str, Any]] = []
-    for section in model.sections:
+    for section in listed:
         figures = [
             {"title": fig.title, "caption": fig.caption, "svg": _inline_svg(path)}
             for fig in section.figures
@@ -64,6 +64,7 @@ def _inline_sections(model: ReportModel, out_dir: Path) -> list[dict[str, Any]]:
                     "title": section.title,
                     "narrative": section.narrative,
                     "figures": figures,
+                    "table": section.table,
                 }
             )
     return sections
@@ -74,7 +75,13 @@ def render(model: ReportModel, out_dir: Path) -> Path:
     html = (
         _env()
         .get_template("report.html.j2")
-        .render(model=model, sections=_inline_sections(model, out_dir))
+        .render(
+            model=model,
+            sections=_inline_sections(model.sections, out_dir),
+            road_sections=_inline_sections(
+                model.road.sections if model.road else (), out_dir
+            ),
+        )
     )
     report_path = out_dir / "report.html"
     report_path.write_text(html, encoding="utf-8")
@@ -116,7 +123,7 @@ def _slug(text: str) -> str:
 
 def render_gallery(model: ReportModel, out_dir: Path) -> Path:
     """Write ``out_dir/figures.html``: every figure grouped by section, browsable."""
-    sections = _inline_sections(model, out_dir)
+    sections = _inline_sections(model.all_sections, out_dir)
     for section in sections:
         section["slug"] = _slug(section["title"])
     figure_count = sum(len(section["figures"]) for section in sections)

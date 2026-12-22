@@ -33,10 +33,19 @@ _CS = CsModel(
 )
 _ON_CURVE = ((1000.0, 160.0), (2000.0, 360.0), (5000.0, 960.0))
 
+
+def _tests(*vdots: float) -> tuple[tuple[date, float], ...]:
+    """Race tests 30 days apart."""
+    start = date(2026, 7, 1)
+    return tuple((start + timedelta(days=30 * i), v) for i, v in enumerate(vdots))
+
+
+_RISING = _tests(58.6, 58.9, 59.4, 60.1)  # +0.5 a month
+_FALLING = _tests(62.5, 61.5, 60.7, 60.1)  # -0.8 a month
+
 _BENIGN: dict[str, object] = {
     "vdot": 60.0,
-    "vo2max": 60.0,
-    "engine_trend_per_month": 0.5,  # rising -> engine not limiting
+    "tests": _RISING,  # engine not limiting
     "cs_model": _CS,
     "efforts": _ON_CURVE,
     "durability_fade_pct": 3.0,  # below 4 -> no flag
@@ -66,7 +75,6 @@ def _ranked(card_findings: object) -> list[tuple[LimiterAxis, float]]:
     [
         (
             {
-                "engine_trend_per_month": 0.5,
                 "efforts": ((1000.0, 168.0), (2000.0, 360.0), (5000.0, 960.0)),
             },
             "speed",
@@ -74,7 +82,7 @@ def _ranked(card_findings: object) -> list[tuple[LimiterAxis, float]]:
             [("speed", 2.0), ("engine", 0.0), ("durability", 0.0), ("structure", 0.0)],
         ),
         (
-            {"engine_trend_per_month": -0.8},
+            {"tests": _FALLING},
             "engine",
             "high",
             [("engine", 3.0), ("durability", 0.0), ("speed", 0.0), ("structure", 0.0)],
@@ -113,7 +121,7 @@ def test_diagnose_sparse_data_falls_back_to_low_confidence() -> None:
         _input(
             cs_model=None,
             efforts=(),
-            engine_trend_per_month=None,
+            tests=_tests(60.0, 60.5),
             durability_fade_pct=10.0,
             easy_pct=66.0,
         ),
@@ -129,7 +137,7 @@ def test_diagnose_sparse_data_falls_back_to_low_confidence() -> None:
         "durability",
         "low",
         "limited by missing best efforts at 3+ distances "
-        "and 2+ critical-speed windows for the engine trend",
+        "and 3+ race tests for the engine trend",
         None,
     )
 
@@ -142,6 +150,43 @@ def test_diagnose_two_distances_cannot_localize_speed() -> None:
     speed = next(f for f in card.findings if f.axis == "speed")
 
     assert (speed.severity, card.confidence, card.short_gap_pct) == (0.0, "low", None)
+
+
+def test_diagnose_leaves_speed_untested_without_a_sprint() -> None:
+    # The fastest 400 m is 14% above critical speed: a training rep.
+    reps_only = CsModel(
+        cs_mps=4.0,
+        d_prime_m=90.0,
+        r=1.0,
+        points=[CsPoint(400.0, 88.0), CsPoint(1000.0, 235.0), CsPoint(5000.0, 1228.0)],
+        d_prime_trustworthy=False,
+    )
+    card = diagnose(
+        _input(
+            cs_model=reps_only,
+            efforts=((400.0, 88.0), (1000.0, 235.0), (5000.0, 1228.0)),
+        ),
+        today=date(2026, 11, 17),
+    )
+    speed = next(f for f in card.findings if f.axis == "speed")
+    assert (speed.severity, speed.reasons, card.short_gap_pct, card.confidence) == (
+        0.0,
+        ("not tested: your fastest 400m (1:28) is only 14% above critical speed",),
+        None,
+        "low",
+    )
+
+
+def test_engine_finding_calls_no_direction_the_tests_do_not_show() -> None:
+    card = diagnose(
+        _input(vdot=50.3, tests=_tests(47.0, 51.5, 49.5, 50.3)),
+        today=date(2026, 11, 17),
+    )
+    engine = next(f for f in card.findings if f.axis == "engine")
+    assert (engine.severity, engine.reasons) == (
+        0.8,
+        ("VDOT 50.3, no clear trend over 4 tests (47.0, 51.5, 49.5, 50.3)",),
+    )
 
 
 def test_residuals_sign_tracks_under_and_over_performance() -> None:
@@ -161,18 +206,6 @@ def test_residuals_ignore_efforts_outside_the_cs_fit_range() -> None:
     residuals = _residuals(model, ((200.0, 35.0), (1000.0, 240.0), (10000.0, 3100.0)))
 
     assert [d for d, _ in residuals] == [1000.0]
-
-
-def test_engine_finding_flags_under_expression_gap() -> None:
-    card = diagnose(
-        _input(vdot=46.0, vo2max=61.0, engine_trend_per_month=0.5),
-        today=date(2026, 11, 17),
-    )
-    engine = next(f for f in card.findings if f.axis == "engine")
-
-    assert engine.severity == 0.0 and any(
-        "under-expressed" in r for r in engine.reasons
-    )
 
 
 @pytest.fixture

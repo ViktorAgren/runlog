@@ -127,6 +127,46 @@ def test_acwr_ratio_after_warmup() -> None:
     assert series[-1][1] == 1.0
 
 
+def test_performance_management_runs_on_through_rest_days() -> None:
+    pmc = analytics.performance_management(
+        [(date(2026, 1, 1), 42.0)], through=date(2026, 1, 3)
+    )
+    assert [
+        (p.day.day, round(p.fitness, 3), round(p.fatigue, 3), round(p.form, 3))
+        for p in pmc
+    ] == [(1, 1.0, 6.0, 0.0), (2, 0.976, 5.143, -5.0), (3, 0.953, 4.408, -4.167)]
+
+
+def test_acwr_series_runs_on_through_rest_days() -> None:
+    base = date(2026, 1, 1)
+    daily = [(base + timedelta(days=d), 70.0) for d in range(28)]
+    # Two days off: five loaded days in the last 7, 26 in the last 28.
+    series = analytics.acwr_series(daily, through=base + timedelta(days=29))
+    assert series[-1] == (base + timedelta(days=29), round((5 / 7) / (26 / 28), 2))
+
+
+def test_daily_trimp_credits_a_run_without_hr_like_runs_at_its_pace() -> None:
+    start = datetime(2026, 6, 1, 7)
+    easy = [_run(start + timedelta(days=d), avg_hr=130.0) for d in range(5)]
+    hard = [
+        _run(start + timedelta(days=5 + d), avg_hr=175.0, moving_s=1200)
+        for d in range(5)
+    ]
+    unscored = _run(start + timedelta(days=10), avg_hr=None, moving_s=1860)
+    daily = dict(analytics.daily_trimp([*easy, *hard, unscored], 190.0, 50.0))
+    easy_load = analytics.run_trimp(easy[0], 190.0, 50.0)
+    assert easy_load is not None
+    assert round(daily[date(2026, 6, 11)], 6) == round(easy_load * 1860 / 1800, 6)
+
+
+def test_daily_trimp_skips_a_run_without_hr_when_nothing_recent_compares() -> None:
+    old = _run(datetime(2026, 1, 1, 7))
+    unscored = _run(datetime(2026, 6, 1, 7), avg_hr=None)
+    assert [d for d, _ in analytics.daily_trimp([old, unscored], 190.0, 50.0)] == [
+        date(2026, 1, 1)
+    ]
+
+
 def test_best_effort_seconds_sliding_window() -> None:
     # 1 m/s for 100 s covering 100 m: fastest 50 m takes 50 s.
     points = [(t, float(t)) for t in range(0, 101)]
@@ -155,6 +195,22 @@ def test_best_effort_seconds_ignores_mid_stream_teleport() -> None:
     assert seconds is not None
     # 200 m at 3 m/s = 66.67 s; the sampled window lands at 67 s, never <30.
     assert seconds >= 60.0
+
+
+@pytest.mark.parametrize(
+    ("jump_m", "target_m", "expected"),
+    [
+        (24.0, 5000.0, 1245.0),  # within 0.5% of 5 km: ordinary GPS error
+        (26.0, 5000.0, None),  # over 0.5%: distance nobody can vouch for
+        (24.0, 1000.0, 250.0),  # the same jump would flatter a short effort
+    ],
+)
+def test_best_effort_seconds_admits_only_gps_sized_jumps(
+    jump_m: float, target_m: float, expected: float | None
+) -> None:
+    steady = [(t, float(t) * 4) for t in range(1245)]  # 4976 m at 4 m/s
+    points = [*steady, (1245, 4976.0 + jump_m)]
+    assert analytics.best_effort_seconds(points, target_m) == expected
 
 
 def _add_run_with_stream(
@@ -211,6 +267,75 @@ def test_best_effort_records_uses_continuous_segments() -> None:
     }
     assert records["1k"] == (200.0, 200.0, date(2026, 6, 1))
     assert records["2k"] == (400.0, 200.0, date(2026, 6, 1))
+
+
+def test_best_effort_records_averages_heart_rate_inside_the_effort() -> None:
+    conn = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(conn)
+    # A kilometre of jogging at HR 120, then one at 5 m/s and HR 180.
+    stream = tuple(
+        StreamPoint(
+            offset_s=t,
+            distance_m=2.5 * t if t < 400 else 1000.0 + 5.0 * (t - 400),
+            hr=120.0 if t < 400 else 180.0,
+        )
+        for t in range(601)
+    )
+    when = datetime(2026, 6, 1, 7, tzinfo=UTC)
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("tt"),
+                sport_type="Run",
+                start_time_utc=when,
+                distance_m=2000.0,
+                moving_s=600,
+            ),
+            stream=stream,
+        ),
+    )
+    runs = metrics.canonical_run_activities(conn)
+    assert analytics.best_effort_records(conn, runs, [("1k", 1000.0)]) == [
+        analytics.EffortRecord("1k", 1000.0, 200.0, date(2026, 6, 1), avg_hr=180.0)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("covered_m", "expected"),
+    [
+        (1992, [("2k", 2000.0, 500.0)]),
+        (1984, []),
+    ],
+)
+def test_best_effort_records_counts_a_distance_that_ends_a_few_metres_short(
+    covered_m: int, expected: list[tuple[str, float, float]]
+) -> None:
+    conn = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(conn)
+    seconds = covered_m // 4  # at 4 m/s the whole 2 km takes 500 s
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("tt"),
+                sport_type="Run",
+                start_time_utc=datetime(2026, 6, 1, 7, tzinfo=UTC),
+                distance_m=float(covered_m),
+                moving_s=seconds,
+            ),
+            stream=tuple(
+                StreamPoint(offset_s=t, distance_m=4.0 * t) for t in range(seconds + 1)
+            ),
+        ),
+    )
+    runs = metrics.canonical_run_activities(conn)
+    assert [
+        (e.label, e.distance_m, round(e.seconds, 6))
+        for e in analytics.best_effort_records(conn, runs, [("2k", 2000.0)])
+    ] == expected
 
 
 def test_mean_ef_averages_speed_per_hr_and_drops_zero_hr() -> None:

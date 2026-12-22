@@ -15,14 +15,16 @@ metrics` for canonical runs and adds the heavier models:
 
 from __future__ import annotations
 
+import heapq
 import itertools
 import math
+import statistics
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from runlog.analyze import metrics, streams
-from runlog.db import queries
+from runlog.db import quality, queries
 
 if TYPE_CHECKING:
     import sqlite3
@@ -49,6 +51,9 @@ def trimp_coefficients(sex: Sex | None) -> tuple[float, float]:
 
 _CTL_DAYS = 42  # "Fitness" time constant
 _ATL_DAYS = 7  # "Fatigue" time constant
+# A run recorded without HR takes the load rate of this many runs nearest to it
+# in pace, from within one fitness time constant: HR at a given pace drifts.
+_LOAD_NEIGHBOURS = 5
 _ACWR_ACUTE_DAYS = 7
 _ACWR_CHRONIC_DAYS = 28
 _ACWR_MIN_ACTIVE_DAYS = 14  # chronic base must be established before ACWR is valid
@@ -150,24 +155,46 @@ def run_trimp(
     return minutes * reserve * a * math.exp(b * reserve)
 
 
+def _estimated_trimp(run: Run, scored: Sequence[tuple[Run, float]]) -> float | None:
+    if run.avg_pace_s_per_km is None or not run.moving_s:
+        return None
+    rates = [
+        (abs(other.avg_pace_s_per_km - run.avg_pace_s_per_km), score / other.moving_s)
+        for other, score in scored
+        if other.avg_pace_s_per_km is not None
+        and other.moving_s
+        and abs((other.start.date() - run.start.date()).days) <= _CTL_DAYS
+    ]
+    if not rates:
+        return None
+    nearest = heapq.nsmallest(_LOAD_NEIGHBOURS, rates)
+    return statistics.median(rate for _gap, rate in nearest) * run.moving_s
+
+
 def daily_trimp(
     runs: Sequence[Run], hr_max: float, hr_rest: float, sex: Sex | None = None
 ) -> list[tuple[date, float]]:
-    """Total TRIMP per calendar day (only days with a scored run)."""
+    """Total TRIMP per calendar day, estimating runs recorded without HR."""
+    scores = [(run, run_trimp(run, hr_max, hr_rest, sex)) for run in runs]
+    scored = [(run, score) for run, score in scores if score is not None]
     totals: dict[date, float] = {}
-    for run in runs:
-        score = run_trimp(run, hr_max, hr_rest, sex)
+    for run, measured in scores:
+        score = measured if measured is not None else _estimated_trimp(run, scored)
         if score is not None:
             totals[run.start.date()] = totals.get(run.start.date(), 0.0) + score
     return sorted(totals.items())
 
 
-def fill_daily(daily: Sequence[tuple[date, float]]) -> list[tuple[date, float]]:
-    """Expand a sparse daily series to every calendar day (0 on rest days)."""
+def fill_daily(
+    daily: Sequence[tuple[date, float]], through: date | None = None
+) -> list[tuple[date, float]]:
+    """Every calendar day of a sparse series (0 on rest days), on to ``through``."""
     if not daily:
         return []
     lookup = dict(daily)
     day, last = daily[0][0], daily[-1][0]
+    if through is not None:
+        last = max(last, through)
     filled: list[tuple[date, float]] = []
     while day <= last:
         filled.append((day, lookup.get(day, 0.0)))
@@ -182,14 +209,24 @@ class PmcPoint:
     fatigue: float  # ATL
     form: float  # TSB = yesterday's (CTL - ATL)
 
+    @property
+    def next_form(self) -> float:
+        """The form the next run starts from, once this day's load is in."""
+        return self.fitness - self.fatigue
+
 
 def performance_management(
-    daily: Sequence[tuple[date, float]],
+    daily: Sequence[tuple[date, float]], through: date | None = None
 ) -> list[PmcPoint]:
-    """Fitness/Fatigue/Form via exponentially weighted TRIMP (the PMC)."""
+    """Fitness/Fatigue/Form via exponentially weighted TRIMP (the PMC).
+
+    Ends on the last loaded day unless ``through`` is later. Pass the last day known
+    to be complete: rest days since the last run lower fatigue, so the last run's
+    own point is not how the athlete stands now.
+    """
     ctl = atl = 0.0
     points: list[PmcPoint] = []
-    for day, load in fill_daily(daily):
+    for day, load in fill_daily(daily, through):
         form = ctl - atl  # form reflects balance *before* today's load
         ctl += (load - ctl) / _CTL_DAYS
         atl += (load - atl) / _ATL_DAYS
@@ -198,7 +235,7 @@ def performance_management(
 
 
 def acwr_series(
-    daily: Sequence[tuple[date, float]],
+    daily: Sequence[tuple[date, float]], through: date | None = None
 ) -> list[tuple[date, float]]:
     """Acute:chronic workload ratio (7-day vs 28-day mean daily TRIMP).
 
@@ -206,7 +243,7 @@ def acwr_series(
     sparse ramp-up from rest divides by a near-zero chronic load and produces
     meaningless 3-4x spikes, so those days are omitted rather than clamped.
     """
-    filled = fill_daily(daily)
+    filled = fill_daily(daily, through)
     loads = [load for _, load in filled]
     series: list[tuple[date, float]] = []
     for i, (day, _load) in enumerate(filled):
@@ -327,7 +364,8 @@ def _metres_per_beat(laps: Sequence[LapSplit]) -> float | None:
     return sum(metres for metres, _beats in measured) / beats if beats else None
 
 
-def _measured_whole(laps: tuple[LapSplit, ...]) -> bool:
+def measured_whole(laps: tuple[LapSplit, ...]) -> bool:
+    """Whether a run has no lap structure, so its averages describe all of it."""
     # Laps without a plausible distance carry no pace, so like a run recorded
     # without laps they show no structure to measure apart.
     return len(laps) < 2 or not _paced_laps(laps)
@@ -338,7 +376,7 @@ def steady_ef(run: Run, laps: tuple[LapSplit, ...]) -> float | None:
     whole = _whole_run_ef(run)
     if whole is None:
         return None
-    if _measured_whole(laps):
+    if measured_whole(laps):
         return round(whole, 3)
     stretch = steady_stretch(laps)
     if stretch is None:
@@ -412,57 +450,59 @@ def _stream(
     ]
 
 
-# A single per-point step faster than this (m/s, ~2:05/km) is a GPS teleport,
-# not running: no recreational distance run sustains it for even a second.
+# A per-point step faster than this (m/s, ~2:05/km) is a GPS jump, not running:
+# no recreational distance run sustains it for even a second.
 _MAX_STEP_SPEED_MPS = 8.0
+# Jumps may supply at most this share of an effort. Over 5 km that is 25 m, inside
+# a watch's normal error, so one position fix near the finish does not cost a whole
+# race. Over 1 km it is 5 m, less than any jump, so none can fake a short record.
+_MAX_JUMP_SHARE = 0.005
+# A distance run on its own can end a little short: 10 km on a belt may log 9,994 m.
+# With at most this share missing it still counts, at the pace it was run.
+_MAX_SHORT_SHARE = 0.005
 
 
-def _clean_segments(
-    points: Sequence[tuple[int, float]],
-) -> list[Sequence[tuple[int, float]]]:
-    """Split a stream at GPS teleports (implausible per-point distance jumps).
+def _jumped_distance(points: Sequence[tuple[int, float]]) -> list[float]:
+    """Metres gained in GPS jumps, cumulative up to each point."""
+    jumped = [0.0]
+    for (t0, d0), (t1, d1) in itertools.pairwise(points):
+        is_jump = t1 > t0 and (d1 - d0) / (t1 - t0) > _MAX_STEP_SPEED_MPS
+        jumped.append(jumped[-1] + (d1 - d0 if is_jump else 0.0))
+    return jumped
 
-    A best-effort window that spans a jump would credit the athlete with
-    distance they never ran, inventing fake short-distance records; keeping
-    each contiguous clean stretch separate prevents that.
+
+def _fastest_stretch(
+    points: Sequence[tuple[int, float]], target_m: float
+) -> tuple[int, int] | None:
+    """First and last index of the fastest stretch that covers ``target_m``.
+
+    ``points`` are (offset_s, cumulative_distance_m) ordered by time. Every step
+    outside a GPS jump is a plausible running speed, so no fixed pace floor is
+    applied (a real 200 m sprint is faster than any whole-run floor).
     """
-    segments: list[Sequence[tuple[int, float]]] = []
-    segment: list[tuple[int, float]] = []
-    for i, point in enumerate(points):
-        if i > 0:
-            dt = point[0] - points[i - 1][0]
-            dd = point[1] - points[i - 1][1]
-            if dt > 0 and dd / dt > _MAX_STEP_SPEED_MPS:
-                if len(segment) > 1:
-                    segments.append(segment)
-                segment = []
-        segment.append(point)
-    if len(segment) > 1:
-        segments.append(segment)
-    return segments
+    jumped = _jumped_distance(points)
+    best: tuple[int, int] | None = None
+    best_s = math.inf
+    start = 0
+    for end, (offset, covered) in enumerate(points):
+        while covered - points[start][1] >= target_m:
+            elapsed = offset - points[start][0]
+            trusted = jumped[end] - jumped[start] <= _MAX_JUMP_SHARE * target_m
+            if trusted and 0 < elapsed < best_s:
+                best, best_s = (start, end), elapsed
+            start += 1
+    return best
 
 
 def best_effort_seconds(
     points: Sequence[tuple[int, float]], target_m: float
 ) -> float | None:
-    """Fastest time to cover ``target_m`` in a run via a sliding window.
-
-    ``points`` are (offset_s, cumulative_distance_m) ordered by time. The
-    stream is split at GPS teleports first; within a clean segment every step
-    is a plausible running speed, so the fastest window is genuine — no fixed
-    pace floor is applied (a real 200 m sprint is faster than any whole-run
-    floor).
-    """
-    best: float | None = None
-    for segment in _clean_segments(points):
-        start = 0
-        for end in range(len(segment)):
-            while segment[end][1] - segment[start][1] >= target_m:
-                elapsed = segment[end][0] - segment[start][0]
-                if elapsed > 0 and (best is None or elapsed < best):
-                    best = float(elapsed)
-                start += 1
-    return best
+    """Fastest time to cover ``target_m`` anywhere in a run."""
+    stretch = _fastest_stretch(points, target_m)
+    if stretch is None:
+        return None
+    start, end = stretch
+    return float(points[end][0] - points[start][0])
 
 
 @dataclass(frozen=True)
@@ -473,6 +513,7 @@ class EffortRecord:
     distance_m: float
     seconds: float
     when: date
+    avg_hr: float | None = None  # inside the effort, not over the whole run
 
     @property
     def pace_s_per_km(self) -> float:
@@ -491,18 +532,34 @@ def best_effort_records(
     distance out of the per-point streams — so a hard 1k inside a long run
     still counts, and shorter distances are correctly faster.
     """
-    best: dict[str, tuple[float, date]] = {}
+    best: dict[str, EffortRecord] = {}
     for run in sorted(runs, key=lambda r: r.start):
-        stream = [(o, d) for o, d, _hr, _v in _stream(conn, run.activity_id)]
+        stream = _stream(conn, run.activity_id)
+        points = [(o, d) for o, d, _hr, _v in stream]
         for label, target in distances:
-            seconds = best_effort_seconds(stream, target)
-            if seconds is not None and (label not in best or seconds < best[label][0]):
-                best[label] = (seconds, run.start.date())
-    return [
-        EffortRecord(label, target, best[label][0], best[label][1])
-        for label, target in distances
-        if label in best
-    ]
+            stretch = _fastest_stretch(points, target) or _fastest_stretch(
+                points, (1 - _MAX_SHORT_SHARE) * target
+            )
+            if stretch is None:
+                continue
+            start, end = stretch
+            covered = points[end][1] - points[start][1]
+            seconds = (points[end][0] - points[start][0]) * max(1.0, target / covered)
+            if label in best and seconds >= best[label].seconds:
+                continue
+            beats = [
+                bpm
+                for _o, _d, hr, _v in stream[start : end + 1]
+                if (bpm := quality.plausible_hr(hr)) is not None
+            ]
+            best[label] = EffortRecord(
+                label,
+                target,
+                seconds,
+                run.start.date(),
+                avg_hr=statistics.fmean(beats) if beats else None,
+            )
+    return [best[label] for label, _target in distances if label in best]
 
 
 @dataclass(frozen=True)
@@ -564,7 +621,7 @@ def run_effort_series(
 def _steady_window(
     laps: tuple[LapSplit, ...], min_distance_m: float
 ) -> tuple[float, float] | None:
-    if _measured_whole(laps):
+    if measured_whole(laps):
         return 0.0, math.inf
     stretch = steady_stretch(laps)
     if stretch is None:

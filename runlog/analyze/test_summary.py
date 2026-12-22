@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 
 from runlog.analyze import summary
 from runlog.analyze.analytics import PmcPoint
@@ -42,7 +43,7 @@ def test_abstract_is_prose_with_period_fitness_and_top_finding() -> None:
     table = SignificanceTable(findings=(finding,), n_tests=28, alpha=0.05)
     text = summary.abstract(_overall(), pmc, table)
     assert "162 runs covered 1041 km" in text
-    assert "fitness (CTL) is 71" in text
+    assert "fitness (CTL) is 71 against a form (TSB) of +1" in text
     assert "aerobic efficiency trend" in text
     assert "28 trend tests" in text
     assert "<pre" not in text and "=" * 10 not in text  # prose, not ASCII dump
@@ -111,6 +112,19 @@ def test_training_status_narrates_volume_form_intensity_acwr_readiness() -> None
         assert fragment in text
 
 
+def test_training_status_leaves_the_unfinished_week_out_of_the_trend() -> None:
+    monday = date(2026, 11, 16)
+    weekly = [
+        WeeklyVolume(monday - timedelta(weeks=i), 60.0, 6, rolling_km=60.0)
+        for i in range(6, 0, -1)
+    ]
+    weekly.append(WeeklyVolume(monday, 5.0, 1, rolling_km=46.0))
+    overall = replace(_overall(), last_run=monday)
+
+    text = summary.training_status(overall, [], weekly, None, [], None, None, None)
+    assert text.endswith("162 runs covered 1041 km; rolling volume steady.")
+
+
 def test_training_status_degrades_to_the_period_line() -> None:
     text = summary.training_status(_overall(), [], [], None, [], None, None, None)
     assert text == "Between 01 May 2026 and 15 Nov 2026, 162 runs covered 1041 km."
@@ -125,7 +139,7 @@ def test_limiters_section_renders_primary_and_prescriptions() -> None:
                 "speed",
                 3.0,
                 ("short efforts +10% vs your CS curve",),
-                "Weekly strides and hill sprints.",
+                "Weekly strides.",
             ),
             LimiterFinding(
                 "engine", 0.0, ("VDOT 46.1 rising (+0.5/mo)",), "Add a 2nd quality day."
@@ -154,7 +168,7 @@ def test_limiters_section_renders_primary_and_prescriptions() -> None:
         "=" * 40,
         "Primary: speed (severity 3.0/3, confidence high)",
         "Speed       3.0  short efforts +10% vs your CS curve",
-        "            -> Weekly strides and hill sprints.",
+        "            -> Weekly strides.",
         "Engine      0.0  VDOT 46.1 rising (+0.5/mo)",
         "Durability  0.0  fatigue resistance near reference",
         "Structure   0.0  distribution & consistency on track",

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from runlog.domain import RaceGoal
 from runlog.plan import schedule
 
 _PLAN_SNIPPET = """# 3k Training Plan — Revised 2026-07-16 (mid-block update)
@@ -74,7 +75,47 @@ def test_race_row_and_distance() -> None:
         240.0,
     )
     assert (race.hr_low, race.hr_text) == (None, "max")
-    assert parsed.race_distance_m == 3000.0
+    assert parsed.race_goal == RaceGoal(
+        day=date(2026, 8, 30), distance_m=3000.0, target_s=720.0
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (
+            "| **Aug 30** | **Sun** | **🏁 10k RACE** | **4:00/km (40:00)** | max | go |",
+            RaceGoal(day=date(2026, 8, 30), distance_m=10000.0, target_s=2400.0),
+        ),
+        (
+            "| Aug 30 | Sun | 5k RACE | by feel | max | go |",
+            RaceGoal(day=date(2026, 8, 30), distance_m=5000.0, target_s=None),
+        ),
+        ("| Aug 30 | Sun | Race-pace reps | 4:00/km | max | 5×1 km |", None),
+        ("| Aug 30 | Sun | 10k CHECKPOINT | by feel | max | TT |", None),
+    ],
+)
+def test_race_goal_reads_the_race_row(row: str, expected: RaceGoal | None) -> None:
+    assert _parse(f"# Plan 2026-07-16\n{row}\n").race_goal == expected
+
+
+@pytest.mark.parametrize(
+    ("kind", "distance_m"),
+    [
+        ("🏁 10k RACE", 10000.0),
+        ("10k CHECKPOINT (TM)", 10000.0),
+        ("5 km TT", 5000.0),
+        ("5k TIME TRIAL", 5000.0),
+        ("RACE", None),
+        ("Race-pace 10k", None),
+        ("Easy", None),
+    ],
+)
+def test_test_distance_reads_races_and_time_trials(
+    kind: str, distance_m: float | None
+) -> None:
+    session = _parse(f"| Jul 23 | Thu | {kind} | by feel | max | go |").sessions[0]
+    assert session.test_distance_m == distance_m
 
 
 def test_compound_pace_takes_first_band() -> None:
@@ -107,6 +148,8 @@ def test_pace_cell_grammar(
     [
         ("182–193", (182, 193)),
         ("172-179", (172, 179)),
+        ("≤150 (Z2)", (None, 150)),
+        ("<150", (None, 150)),
         ("max", (None, None)),
         ("by feel", (None, None)),
         ("—", (None, None)),
@@ -126,6 +169,32 @@ def test_year_rollover_for_december_plan() -> None:
     )
     parsed = schedule.parse_schedule(text, Path("p.md"), date(2026, 12, 20))
     assert [s.day for s in parsed.sessions] == [date(2026, 12, 22), date(2027, 1, 4)]
+
+
+def test_dates_stay_in_order_whenever_the_plan_was_edited() -> None:
+    text = """| Date | Day | Type | Pace | HR | Session |
+|---|---|---|---|---|---|
+| Dec 30 | Wed | Easy | 6:00-6:40/km | ≤150 | 60 min |
+| Jan 4 | Mon | Easy | 6:00-6:40/km | ≤150 | 60 min |
+| Jul 25 | Sun | 10k RACE | 3:54/km | max | go |
+| Jul 24 | Sat | Rest | — | — | a later table may go back in time |
+"""
+    expected = [
+        date(2026, 12, 30),
+        date(2027, 1, 4),
+        date(2027, 7, 24),
+        date(2027, 7, 25),
+    ]
+    edits = (date(2026, 12, 13), date(2027, 1, 10), date(2027, 5, 20))
+    assert [
+        [s.day for s in schedule.parse_schedule(text, Path("p.md"), day).sessions]
+        for day in edits
+    ] == [expected] * 3
+
+
+def test_a_day_the_month_does_not_have_is_not_a_session() -> None:
+    text = "| Feb 30 | Tue | Easy | 6:00-6:40/km | ≤150 | 60 min |"
+    assert _parse(text).sessions == ()
 
 
 def test_zone_table_and_headers_are_skipped() -> None:
@@ -156,3 +225,101 @@ def test_find_active_plan_picks_newest_mtime(tmp_path: Path) -> None:
 
 def test_find_active_plan_none_when_empty(tmp_path: Path) -> None:
     assert schedule.find_active_plan(tmp_path) is None
+
+
+def _session(description: str, hr: str = "≤150 (Z2)") -> schedule.PlannedSession:
+    row = f"| Jul 23 | Thu | Session | 5:00/km | {hr} | {description} |"
+    session = _parse(f"# Plan 2026-07-16\n{row}\n").session_on(date(2026, 7, 23))
+    assert session is not None
+    return session
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        (
+            "WU 15 min + 4×[6 min T · 90 s jog] + 6×30 s fast + CD 10 min",
+            schedule.RepSet(count=4, seconds=360),
+        ),
+        ("WU + 8×[90 s @ 4:00/km · 90 s jog]", schedule.RepSet(count=8, seconds=90)),
+        ("WU + 3x[2.5 min hard · 1 min jog]", schedule.RepSet(count=3, seconds=150)),
+        ("60 min + 6×20 s strides", None),
+    ],
+)
+def test_rep_set_reads_the_main_set(
+    description: str, expected: schedule.RepSet | None
+) -> None:
+    assert _session(description).rep_set == expected
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        (
+            "1:45; last 15 min @ Marathon 4:55–5:10/km (11.6–12.2 km/h, Z3)",
+            schedule.Finish(seconds=900, pace_low_s=295.0, pace_high_s=310.0),
+        ),
+        ("1:30 relaxed — no hard finish", None),
+    ],
+)
+def test_finish_reads_the_faster_closing_stretch(
+    description: str, expected: schedule.Finish | None
+) -> None:
+    assert _session(description).finish == expected
+
+
+@pytest.mark.parametrize(
+    ("hr", "capped"), [("≤150 (Z2)", True), ("build 168–178", False), ("max", False)]
+)
+def test_is_hr_capped_only_with_a_ceiling_and_no_floor(hr: str, capped: bool) -> None:
+    assert _session("60 min", hr).is_hr_capped is capped
+
+
+@pytest.mark.parametrize(
+    ("description", "minutes"),
+    [
+        ("WU 15 min + 4×[6 min T · 90 s jog] + CD 10 min · ~55 min", 55.0),
+        ("60 min + 6×20 s strides", 60.0),
+        ("1:45; last 15 min @ Marathon 4:55–5:10/km", 105.0),
+        ("25–30 min very easy, or rest", 25.0),
+        ("8 km + 4×20 s strides", None),
+        ("WU 15 min easy + 4×20 s strides → 10 km", None),
+    ],
+)
+def test_session_minutes(description: str, minutes: float | None) -> None:
+    assert _session(description).minutes == minutes
+
+
+def test_outline_gives_the_hours_of_weeks_without_dated_sessions() -> None:
+    parsed = _parse("""# Plan 2026-06-01
+
+| Phase | Weeks | Dates | Focus | Weekly hrs |
+|---|---|---|---|---|
+| **1 · Base** | 1–2 | Jun 1 – Jun 14 | easy | ~5:00 |
+| **2 · Build** | 3–5 | Jun 15 – Jul 5 | hard | ~6:00 → 7:00 (W5 lighter) |
+| **3 · Taper** | 6–7 | Jul 6 – Jul 18 | sharp | ~5:00 → 3:00 race wk |
+
+| Date | Day | Type | Pace | HR | Session |
+|---|---|---|---|---|---|
+| Jun 3 | Wed | Easy | 6:00–6:40/km | ≤150 | 60 min |
+| Jul 18 | Sat | 10k RACE | 4:06/km | max | go |
+""")
+    assert [(week.monday, round(week.minutes)) for week in parsed.outline] == [
+        (date(2026, 6, 8), 300),
+        (date(2026, 6, 15), 360),
+        (date(2026, 6, 22), 390),
+        (date(2026, 6, 29), 336),  # a lighter week is four fifths of a full one
+        (date(2026, 7, 6), 300),
+    ]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "| 9 | Feb 8–14 | Specific intro | 5×[3 min @ 3:54] | Tue 6×5 min |",
+        "| 3 | Jul 5 – Jun 15 | backwards | ~6:00 |",
+        "| 3 | Jun 15 – Jul 5 | no hours |",
+    ],
+)
+def test_outline_ignores_rows_without_dates_and_hours(row: str) -> None:
+    assert _parse(row).outline == ()
