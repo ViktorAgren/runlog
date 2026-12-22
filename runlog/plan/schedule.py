@@ -17,7 +17,7 @@ from __future__ import annotations
 import itertools
 import re
 from calendar import monthrange
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
@@ -130,6 +130,13 @@ class PlannedSession:
         return Finish(
             seconds=int(match.group(1)) * 60, pace_low_s=low, pace_high_s=high
         )
+
+    def without_finish(self) -> PlannedSession:
+        """The same long run, easy to the end."""
+        match = _FINISH.search(self.description)
+        if match is None:
+            return self
+        return replace(self, description=self.description[: match.start()].rstrip(" ;"))
 
     @property
     def minutes(self) -> float | None:
