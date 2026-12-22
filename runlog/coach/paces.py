@@ -73,8 +73,13 @@ class Proposal:
     zones: tuple[ZonePaces, ...]
 
 
+def zone_paces(vdot: float, zone: Zone) -> tuple[float, float]:
+    """The fast and slow end, in seconds per km, that go with a race fitness."""
+    return targets.training_paces(vdot)[_TABLE_NAMES[zone]]
+
+
 def _worth(vdot: float, zone: Zone) -> Band:
-    fast_s, slow_s = targets.training_paces(vdot)[_TABLE_NAMES[zone]]
+    fast_s, slow_s = zone_paces(vdot, zone)
     return Band(fast_s=round(fast_s), slow_s=round(slow_s))
 
 
