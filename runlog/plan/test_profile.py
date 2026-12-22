@@ -27,10 +27,11 @@ def _add_run(
     pace: float = 300.0,
     avg_hr: float = 150.0,
 ) -> None:
-    # A cumulative distance/time stream so best-effort extraction has data; it
-    # must span >=2 km so the critical-speed fit gets its 400 m/1 k/2 k anchors.
+    # A cumulative distance/time stream (3 m/s) so best-effort extraction and the
+    # pace-based intensity split both have data; it must span >=2 km so the
+    # critical-speed fit gets its 400 m/1 k/2 k anchors.
     stream = tuple(
-        StreamPoint(offset_s=i, distance_m=float(i) * 3.0, hr=avg_hr)
+        StreamPoint(offset_s=i, distance_m=float(i) * 3.0, hr=avg_hr, velocity_mps=3.0)
         for i in range(0, 700)
     )
     store.store_record(
@@ -80,6 +81,81 @@ def test_build_profile_includes_advanced_fitness(conn: sqlite3.Connection) -> No
     # efforts are surfaced for the planner to anchor zones against.
     assert profile.advanced.critical_speed is not None
     assert any(e.label == "1k" for e in profile.advanced.best_effort_records)
+
+
+def test_build_profile_includes_intensity_distribution(
+    conn: sqlite3.Connection,
+) -> None:
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC), avg_hr=120.0)
+    _add_run(conn, datetime(2026, 6, 8, 7, tzinfo=UTC), avg_hr=120.0)
+
+    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0, today=date(2026, 6, 9))
+
+    assert profile.intensity is not None
+    d = profile.intensity
+    # Wiring check: the split is plumbed through and internally consistent; the
+    # exact zone math is covered by test_physiology.
+    assert round(d.easy_pct + d.moderate_pct + d.hard_pct) == 100
+
+
+def test_build_profile_intensity_uses_recent_window_only(
+    conn: sqlite3.Connection,
+) -> None:
+    # An old easy run (before the window) and a recent hard one. Intensity is the
+    # recent-window character, so it must reflect only the hard run; both runs
+    # still count toward the all-history anchors.
+    _add_run(conn, datetime(2026, 1, 1, 7, tzinfo=UTC), avg_hr=120.0)
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC), avg_hr=180.0)
+
+    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0, today=date(2026, 6, 9))
+
+    assert profile.run_count == 2
+    assert profile.intensity is not None
+    assert profile.intensity.hard_pct > profile.intensity.easy_pct
+
+
+def test_build_profile_since_scopes_anchors(conn: sqlite3.Connection) -> None:
+    _add_run(conn, datetime(2026, 1, 1, 7, tzinfo=UTC))
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC))
+
+    profile = build_profile(conn, today=date(2026, 6, 9), since=date(2026, 5, 1))
+
+    assert profile.run_count == 1  # the January run is before the horizon
+
+
+def test_build_profile_includes_pace_intensity(conn: sqlite3.Connection) -> None:
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC), avg_hr=120.0)
+
+    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0, today=date(2026, 6, 2))
+
+    assert profile.intensity_by_pace is not None
+    assert profile.intensity_window_days == 56
+
+
+def test_build_profile_intensity_none_without_hr(conn: sqlite3.Connection) -> None:
+    stream = tuple(
+        StreamPoint(offset_s=i, distance_m=float(i) * 3.0) for i in range(700)
+    )
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("s:nohr"),
+                sport_type="Run",
+                start_time_utc=datetime(2026, 6, 1, 7, tzinfo=UTC),
+                distance_m=2097.0,
+                moving_s=700,
+                avg_pace_s_per_km=334.0,
+            ),
+            stream=stream,
+        ),
+    )
+
+    profile = build_profile(conn, hr_max=190.0, hr_rest=50.0, today=date(2026, 6, 2))
+
+    assert profile.intensity is None
+    assert profile.polarization_index is None
 
 
 def test_build_profile_derives_vdot_and_zones(conn: sqlite3.Connection) -> None:

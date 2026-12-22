@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from datetime import UTC, datetime
 
@@ -94,6 +95,46 @@ def test_store_record_replaces_child_rows_on_refetch(
         "SELECT offset_s, hr FROM stream_points ORDER BY seq"
     ).fetchall()
     assert [tuple(r) for r in remaining] == [(0, 99.0)]
+
+
+def test_store_record_keeps_backfilled_dynamics_on_refetch(
+    conn: sqlite3.Connection,
+) -> None:
+    activity_id = store.store_record(conn, _sample_record())
+    # The Apple backfill (apple_ingest.attach_run_dynamics) UPDATEs Strava rows in
+    # place; Strava itself never reports these columns.
+    conn.execute(
+        """
+        UPDATE activities
+        SET avg_power_w = 210.0, avg_stride_length_m = 1.15,
+            avg_vertical_oscillation_cm = 8.4, avg_ground_contact_ms = 245.0,
+            avg_running_speed_mps = 3.2
+        WHERE id = ?
+        """,
+        (activity_id,),
+    )
+    store.store_record(conn, _sample_record())
+
+    row = conn.execute("""
+        SELECT avg_power_w, avg_stride_length_m, avg_vertical_oscillation_cm,
+            avg_ground_contact_ms, avg_running_speed_mps
+        FROM activities
+        """).fetchone()
+    assert tuple(row) == (210.0, 1.15, 8.4, 245.0, 3.2)
+
+
+def test_store_record_applies_corrections_on_refetch(
+    conn: sqlite3.Connection,
+) -> None:
+    stored = dataclasses.replace(
+        _sample_record().activity, avg_watts=200.0, avg_power_w=210.0
+    )
+    store.store_record(conn, ActivityRecord(activity=stored))
+    corrected = dataclasses.replace(stored, avg_watts=None, avg_power_w=230.0)
+    store.store_record(conn, ActivityRecord(activity=corrected))
+
+    row = conn.execute("SELECT avg_watts, avg_power_w FROM activities").fetchone()
+    assert tuple(row) == (None, 230.0)
 
 
 def test_store_record_accepts_duplicate_offsets(conn: sqlite3.Connection) -> None:

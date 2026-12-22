@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from datetime import UTC, date, datetime
 
@@ -216,6 +217,31 @@ def test_canonical_inherits_dynamics_from_dropped_apple_twin(
         1.15,
         245.0,
     )
+
+
+def test_canonical_inherits_cadence_from_twin(conn: sqlite3.Connection) -> None:
+    # A Runna treadmill run keeps its cluster but carries no cadence; the Apple
+    # twin counted the steps.
+    when = datetime(2026, 10, 12, 15, tzinfo=UTC)
+    runna = _add_run(conn, when, source="runna", is_indoor=True)
+    apple = store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="apple_health",
+                source_id=SourceId("apple:cadence"),
+                sport_type="Running",
+                start_time_utc=when,
+                distance_m=5000.0,
+                moving_s=1500,
+                avg_cadence=162.4,
+            ),
+        ),
+    )
+    store.insert_runna_link(conn, runna, apple, 1.0)
+
+    run = metrics.canonical_run_activities(conn)[0]
+    assert (run.source, run.avg_cadence) == ("runna", 162.4)
 
 
 def test_weekly_volume_gap_fills_and_rolls(conn: sqlite3.Connection) -> None:
@@ -576,6 +602,25 @@ def test_grade_adjusted_pace_uses_grade_adjusted_distance() -> None:
     points = metrics.grade_adjusted_pace_points(runs)
     assert [(p.pace_s_per_km, p.distance_km, p.avg_hr) for p in points] == [
         (300.0, 5.0, 150.0)
+    ]
+
+
+def test_grade_adjusted_pace_uses_belt_distance_for_treadmill_runs() -> None:
+    treadmill = dataclasses.replace(
+        _run(
+            datetime(2026, 12, 1, tzinfo=UTC),
+            moving_s=1800.0,
+            distance_m=6000.0,
+            avg_hr=140.0,
+        ),
+        is_indoor=True,
+    )
+    outdoor = _run(datetime(2026, 12, 2, tzinfo=UTC), moving_s=1800.0)
+
+    points = metrics.grade_adjusted_pace_points([treadmill, outdoor])
+
+    assert [(p.pace_s_per_km, p.distance_km, p.avg_hr) for p in points] == [
+        (300.0, 6.0, 140.0)
     ]
 
 

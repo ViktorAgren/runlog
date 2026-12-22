@@ -22,6 +22,7 @@ def _hermetic_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "RUNLOG_ATHLETE_BIRTH_DATE",
         "RUNLOG_HR_MAX",
         "RUNLOG_HR_REST",
+        "RUNLOG_ANALYSIS_SINCE",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -92,6 +93,22 @@ class TestLoadAthleteConfig:
 
     def test_empty_when_no_file_and_no_env(self, tmp_path: Path) -> None:
         assert config.load_athlete_config(self._paths(tmp_path)) == AthleteConfig()
+
+    def test_reads_analysis_since_from_toml(self, tmp_path: Path) -> None:
+        (tmp_path / "athlete.toml").write_text("analysis_since = 2026-05-01\n")
+        cfg = config.load_athlete_config(self._paths(tmp_path))
+        assert cfg.analysis_since == date(2026, 5, 1)
+
+    def test_analysis_since_from_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("RUNLOG_ANALYSIS_SINCE", "2026-05-01")
+        cfg = config.load_athlete_config(self._paths(tmp_path))
+        assert cfg.analysis_since == date(2026, 5, 1)
+
+    def test_analysis_since_absent_is_none(self, tmp_path: Path) -> None:
+        (tmp_path / "athlete.toml").write_text("hr_max = 193\n")
+        assert config.load_athlete_config(self._paths(tmp_path)).analysis_since is None
 
     def test_toml_overrides_env(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

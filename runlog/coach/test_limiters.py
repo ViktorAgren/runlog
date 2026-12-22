@@ -183,13 +183,15 @@ def conn() -> sqlite3.Connection:
 
 
 def _seed(
-    conn: sqlite3.Connection, when: datetime, distance_m: float, speed_mps: float
+    conn: sqlite3.Connection,
+    when: datetime,
+    distance_m: float,
+    speed_mps: float,
+    hr: float = 150.0,
 ) -> None:
     seconds = int(distance_m / speed_mps)
     stream = tuple(
-        StreamPoint(
-            offset_s=i, distance_m=speed_mps * i, hr=150.0, velocity_mps=speed_mps
-        )
+        StreamPoint(offset_s=i, distance_m=speed_mps * i, hr=hr, velocity_mps=speed_mps)
         for i in range(seconds + 1)
     )
     store.store_record(
@@ -203,7 +205,7 @@ def _seed(
                 distance_m=distance_m,
                 moving_s=seconds,
                 avg_pace_s_per_km=1000 / speed_mps,
-                avg_hr=150.0,
+                avg_hr=hr,
             ),
             stream=stream,
         ),
@@ -231,3 +233,25 @@ def test_build_limiters_on_seeded_runs_produces_all_four_axes(
     assert card.primary in {"engine", "speed", "durability", "structure"}
     assert card.confidence in {"high", "low"}
     assert render.render_limiters(card).startswith("LIMITERS —")
+
+
+def test_build_limiters_structure_reads_recent_window_not_all_time(
+    conn: sqlite3.Connection,
+) -> None:
+    # Contiguous weekly training (no gaps, ~4 runs/wk) that is grey-zone (Z3)
+    # early and genuinely easy (Z1) once inside the character window. The
+    # structure limiter must read the recent polarization, not the stale all-time
+    # mix that would otherwise flag a grey-zone problem.
+    base = datetime(2026, 8, 31, 7, tzinfo=UTC)
+    window_start = datetime(2026, 9, 22, tzinfo=UTC)
+    for week in range(11):
+        for dow in (0, 2, 4, 6):
+            when = base + timedelta(days=week * 7 + dow)
+            hr = 120.0 if when >= window_start else 160.0
+            _seed(conn, when, 5000.0, 3.0, hr=hr)
+
+    card = build_limiters(conn, hr_max=190.0, hr_rest=50.0, today=date(2026, 11, 17))
+    structure = next(f for f in card.findings if f.axis == "structure")
+
+    assert structure.severity == 0.0
+    assert card.primary != "structure"

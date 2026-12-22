@@ -57,6 +57,18 @@ def _hr_from(
     return hr_max, cfg.hr_rest
 
 
+def _window_from(
+    args: argparse.Namespace, cfg: AthleteConfig
+) -> tuple[date | None, int]:
+    """Analysis horizon and rolling character window (flag overrides config/default)."""
+    from runlog.plan.profile import CHARACTER_DAYS
+
+    since_arg: str | None = getattr(args, "since", None)
+    since = date.fromisoformat(since_arg) if since_arg else cfg.analysis_since
+    weeks: int | None = getattr(args, "recent_weeks", None)
+    return since, weeks * 7 if weeks else CHARACTER_DAYS
+
+
 _REDIRECT_URI = "http://localhost"
 
 
@@ -308,8 +320,15 @@ def _cmd_limiters(args: argparse.Namespace) -> int:
     conn = _open_db()
     cfg = load_athlete_config()
     hr_max, hr_rest = _hr_from(args, cfg)
+    since, character_days = _window_from(args, cfg)
     card = limiters.build_limiters(
-        conn, hr_max=hr_max, hr_rest=hr_rest, sex=cfg.sex, today=date.today()
+        conn,
+        hr_max=hr_max,
+        hr_rest=hr_rest,
+        sex=cfg.sex,
+        today=date.today(),
+        since=since,
+        character_days=character_days,
     )
     print(render.render_limiters(card))
     return 0
@@ -345,12 +364,25 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     store.init_db(conn)
     cfg = load_athlete_config(paths)
     hr_max, hr_rest = _hr_from(args, cfg)
-    profile = build_profile(conn, hr_max=hr_max, hr_rest=hr_rest, sex=cfg.sex)
+    since, character_days = _window_from(args, cfg)
+    profile = build_profile(
+        conn,
+        hr_max=hr_max,
+        hr_rest=hr_rest,
+        sex=cfg.sex,
+        since=since,
+        character_days=character_days,
+    )
 
     from runlog.coach import limiters, render
 
     limiter_card = limiters.build_limiters(
-        conn, hr_max=hr_max, hr_rest=hr_rest, sex=cfg.sex
+        conn,
+        hr_max=hr_max,
+        hr_rest=hr_rest,
+        sex=cfg.sex,
+        since=since,
+        character_days=character_days,
     )
     limiter_note = render.plan_prompt_note(limiter_card)
 
@@ -596,6 +628,15 @@ def _build_parser() -> argparse.ArgumentParser:
     limiters_cmd.add_argument(
         "--hr-max", type=float, help="your true max HR (overrides athlete.toml)"
     )
+    limiters_cmd.add_argument(
+        "--since",
+        help="fitness-anchor horizon YYYY-MM-DD (overrides athlete.toml)",
+    )
+    limiters_cmd.add_argument(
+        "--recent-weeks",
+        type=int,
+        help="rolling window for intensity/EF trend (default 8)",
+    )
     limiters_cmd.set_defaults(func=_cmd_limiters)
 
     plan_cmd = sub.add_parser("plan", help="generate an AI training plan")
@@ -616,6 +657,15 @@ def _build_parser() -> argparse.ArgumentParser:
     plan_cmd.add_argument("--max-time", type=int, help="max minutes per run")
     plan_cmd.add_argument(
         "--hr-max", type=float, help="your true max HR (overrides athlete.toml)"
+    )
+    plan_cmd.add_argument(
+        "--since",
+        help="fitness-anchor horizon YYYY-MM-DD (overrides athlete.toml)",
+    )
+    plan_cmd.add_argument(
+        "--recent-weeks",
+        type=int,
+        help="rolling window for intensity/EF trend (default 8)",
     )
     plan_cmd.add_argument("--out", help="output markdown path")
     plan_cmd.add_argument(

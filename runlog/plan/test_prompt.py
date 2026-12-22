@@ -86,6 +86,56 @@ def test_coach_system_directs_the_plan_at_the_limiter() -> None:
     assert "PRIMARY LIMITER: durability" in text  # the note itself is embedded
 
 
+def test_user_message_includes_intensity_mix_only_when_present() -> None:
+    import dataclasses
+
+    from runlog.analyze.physiology import IntensityDistribution
+
+    assert "Training-intensity mix" not in build_user_message(_profile(), _request())
+
+    with_mix = dataclasses.replace(
+        _profile(),
+        intensity=IntensityDistribution(
+            easy_pct=78.0, moderate_pct=14.0, hard_pct=8.0, easy_to_hard=9.75
+        ),
+        polarization_index=2.1,
+        intensity_by_pace=IntensityDistribution(
+            easy_pct=85.0, moderate_pct=10.0, hard_pct=5.0, easy_to_hard=17.0
+        ),
+        intensity_window_days=56,
+    )
+    expected = (
+        "- Training-intensity mix (last 8 weeks): by HR easy 78.0%, moderate 14.0%, "
+        "hard 8.0% (polarization index 2.1); by pace easy 85.0%, moderate 10.0%, "
+        "hard 5.0%"
+    )
+    assert expected in build_user_message(with_mix, _request())
+
+
+def test_intensity_line_omits_pace_split_and_labels_window_when_absent() -> None:
+    import dataclasses
+
+    from runlog.analyze.physiology import IntensityDistribution
+
+    hr_only = dataclasses.replace(
+        _profile(),
+        intensity=IntensityDistribution(
+            easy_pct=70.0, moderate_pct=20.0, hard_pct=10.0, easy_to_hard=7.0
+        ),
+        polarization_index=1.5,
+    )
+    message = build_user_message(hr_only, _request())
+
+    assert "- Training-intensity mix (recent): by HR easy 70.0%" in message
+    assert "by pace" not in message
+
+
+def test_coach_system_mentions_intensity_mix() -> None:
+    text = dry_run_text(_profile(), _request())
+    assert "TRAINING-INTENSITY MIX" in text
+    assert "polarization index" in text
+
+
 def test_user_message_includes_advanced_fitness_and_cs_anchoring() -> None:
     import dataclasses
 

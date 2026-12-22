@@ -14,6 +14,7 @@ share the idempotent store, so a re-sync overwrites rather than duplicates.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import zipfile
 from datetime import UTC
@@ -31,11 +32,39 @@ from runlog.sources.strava.client import StravaClient
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Sequence
     from datetime import datetime
 
     from runlog.config import Paths, StravaCredentials
     from runlog.sources.fit import FitActivity
     from runlog.sources.gpx import GpxTrack
+
+
+def stream_is_indoor(stream: Sequence[StreamPoint]) -> bool:
+    """True when a non-empty stream carries no GPS fix (a treadmill run).
+
+    Treadmill runs (e.g. Runna uploads Strava stores as FIT) record
+    distance/HR/cadence but never coordinates, so a stream that has points yet
+    every ``lat``/``lng`` is ``None`` marks indoor running. An empty stream is no
+    evidence either way and returns ``False``.
+    """
+    return bool(stream) and all(p.lat is None and p.lng is None for p in stream)
+
+
+# Longer gaps between samples are pauses, not running.
+_MAX_CADENCE_GAP_S = 10
+
+
+def stream_cadence_spm(stream: Sequence[StreamPoint]) -> float | None:
+    """Time-weighted mean cadence (steps/min) over the stream's stepping samples."""
+    weighted = 0.0
+    seconds = 0
+    for point, following in itertools.pairwise(stream):
+        gap = following.offset_s - point.offset_s
+        if point.cadence and 0 < gap <= _MAX_CADENCE_GAP_S:
+            weighted += point.cadence * gap
+            seconds += gap
+    return round(weighted / seconds, 1) if seconds else None
 
 
 def _pace_s_per_km(time_s: int | None, distance_m: float | None) -> float | None:
@@ -138,10 +167,19 @@ def import_bulk_archive(conn: sqlite3.Connection, paths: Paths, zip_path: Path) 
         for row in rows:
             track = _load_track(archive_zip, row)
             fit_track = _load_fit(archive_zip, row) if track is None else None
+            stream = track.points if track else fit_track.stream if fit_track else ()
+            activity = _merge_activity(row, track, str(raw_path))
+            cadence = activity.avg_cadence
+            if cadence is None and fit_track is not None:
+                # Only FIT: its cadence is normalized to steps/min, while GPX
+                # ``cad`` is stored as exported.
+                cadence = stream_cadence_spm(fit_track.stream)
             record = ActivityRecord(
-                activity=_merge_activity(row, track, str(raw_path)),
+                activity=dataclasses.replace(
+                    activity, is_indoor=stream_is_indoor(stream), avg_cadence=cadence
+                ),
                 laps=fit_track.laps if fit_track else (),
-                stream=track.points if track else fit_track.stream if fit_track else (),
+                stream=stream,
             )
             store.store_record(conn, record)
             stored += 1
@@ -192,6 +230,8 @@ def _ingest_api_activity(
         )
         stream = fetch.parse_streams(streams_json)
     activity = dataclasses.replace(fetch.parse_activity(detail), raw_path=str(raw_path))
+    if stream:
+        activity = dataclasses.replace(activity, is_indoor=stream_is_indoor(stream))
     store.store_record(
         conn,
         ActivityRecord(activity=activity, laps=fetch.parse_laps(detail), stream=stream),

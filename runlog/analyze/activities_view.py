@@ -605,7 +605,7 @@ def build_activities(
     pr_days = {
         e.day for e in records.records_timeline(conn, runs) if e.scope == "all_time"
     }
-    off_days = {a.day for a in anomaly.performance_anomalies(runs)}
+    off_days = {a.day for a in anomaly.performance_anomalies(conn, runs)}
     rows = [
         _row(run, details[int(run.activity_id)], pr_days, off_days)
         for run in sorted(runs, key=lambda r: r.start, reverse=True)

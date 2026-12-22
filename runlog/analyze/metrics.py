@@ -120,9 +120,9 @@ def canonical_run_activities(
     junk activities shorter than ``min_distance_km`` (accidental/aborted starts),
     and optionally limits to runs on/after ``since``.
 
-    The kept row inherits the running-dynamics fields (power, stride, vertical
-    oscillation, ground contact) from its dropped twins, which may carry them
-    when the canonical row does not.
+    The kept row inherits cadence and the running-dynamics fields (power, stride,
+    vertical oscillation, ground contact) from its dropped twins, which may carry
+    them when the canonical row does not.
     """
     superseded, inherited = dedup.dedup_clusters(conn)
     placeholders = queries.in_placeholders(len(sports))
@@ -165,7 +165,7 @@ def canonical_run_activities(
                 avg_pace_s_per_km=row["avg_pace_s_per_km"],
                 avg_hr=row["avg_hr"],
                 max_hr=row["max_hr"],
-                avg_cadence=row["avg_cadence"],
+                avg_cadence=dedup.coalesce(row, twin, "avg_cadence"),
                 elevation_gain_m=row["elevation_gain_m"],
                 relative_effort=row["relative_effort"],
                 grade_adj_distance_m=row["grade_adj_distance_m"],
@@ -474,6 +474,8 @@ def grade_adjusted_pace_points(runs: Sequence[Run]) -> list[PacePoint]:
     points: list[PacePoint] = []
     for run in runs:
         gad_m = run.grade_adj_distance_m
+        if gad_m is None and run.is_indoor:
+            gad_m = run.distance_m  # a belt has no grade to adjust for
         if run.moving_s is None or gad_m is None or gad_m <= 0:
             continue
         pace = run.moving_s / (gad_m / 1000)
@@ -866,8 +868,8 @@ def weekly_training_load(runs: Sequence[Run], hr_max: float) -> list[WeeklyLoad]
 def cadence_points(runs: Sequence[Run]) -> list[tuple[datetime, float]]:
     """Average cadence (steps/min) per run over time.
 
-    Derived at ingest from total steps / duration, so it is consistent full
-    cadence across Strava (Total Steps) and Apple (StepCount).
+    Derived at ingest as full cadence: Strava's Total Steps (or a FIT upload's
+    cadence stream when the step count is missing) and Apple's StepCount.
     """
     return [(r.start, r.avg_cadence) for r in runs if r.avg_cadence is not None]
 

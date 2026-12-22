@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+import sqlite3
+from datetime import UTC, date, datetime, timedelta
 
-from runlog.analyze import anomaly
+from runlog.analyze import anomaly, metrics
 from runlog.analyze.anomaly import Anomaly, Direction, RedFlagDay
+from runlog.db import store
+from runlog.domain import Activity, ActivityRecord, Lap, SourceId
 
 
 def _steady(start: date, value: float, days: int) -> list[tuple[date, float]]:
@@ -62,4 +65,79 @@ def test_red_flag_days_requires_two_distinct_signals() -> None:
 
     assert anomaly.red_flag_days(anomalies) == [
         RedFlagDay(day=flag_day, metrics=("hrv_sdnn", "resting_hr"))
+    ]
+
+
+def _laps(*splits: tuple[int, float, float | None, float]) -> tuple[Lap, ...]:
+    return tuple(
+        Lap(
+            lap_index=i,
+            elapsed_s=seconds,
+            distance_m=metres,
+            avg_pace_s_per_km=pace,
+            avg_hr=hr,
+        )
+        for i, (seconds, metres, pace, hr) in enumerate(splits)
+    )
+
+
+def _store_run(
+    conn: sqlite3.Connection,
+    day: date,
+    avg_hr: float,
+    laps: tuple[Lap, ...] = (),
+    *,
+    distance_m: float = 10000.0,
+    moving_s: int = 3000,
+) -> None:
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId(day.isoformat()),
+                sport_type="Run",
+                start_time_utc=datetime(day.year, day.month, day.day, 7, tzinfo=UTC),
+                distance_m=distance_m,
+                moving_s=moving_s,
+                avg_hr=avg_hr,
+                avg_pace_s_per_km=moving_s / (distance_m / 1000),
+            ),
+            laps=laps,
+        ),
+    )
+
+
+def test_performance_anomalies_skips_interval_sessions() -> None:
+    conn = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(conn)
+    # Eight steady 10 km runs at 200 m/min, alternating 160/165 bpm: EF 1.25 or
+    # 1.212, so the baseline median is 1.231 with a MAD of 0.019.
+    for day in range(1, 9):
+        _store_run(conn, date(2026, 12, day), 160.0 if day % 2 else 165.0)
+    # Activity #16410: its jogs, unmeasured 0 m lap and cool-down drag the
+    # whole-session efficiency to 1.113 (-4.2 sigma), yet it is an interval set.
+    rep_and_jog = ((240, 1000.0, 240.0, 166.0), (90, 150.0, 600.0, 150.0))
+    intervals = _laps(
+        (974, 2700.0, 360.0, 130.0),
+        *(rep_and_jog * 5),
+        (325, 0.0, None, 151.0),
+        (559, 1240.0, 450.0, 137.0),
+    )
+    _store_run(
+        conn, date(2026, 12, 9), 149.0, intervals, distance_m=9880.0, moving_s=3574
+    )
+    # A steady run at 190 bpm: EF 1.053, (1.053 - 1.231) / (1.4826 * 0.019) sigma.
+    _store_run(conn, date(2026, 12, 10), 190.0)
+
+    runs = metrics.canonical_run_activities(conn)
+    assert anomaly.performance_anomalies(conn, runs) == [
+        Anomaly(
+            day=date(2026, 12, 10),
+            metric="efficiency_factor",
+            value=1.053,
+            baseline=1.23,
+            deviation=-6.32,
+            direction=Direction.LOW,
+        )
     ]

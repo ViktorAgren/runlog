@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from runlog.analyze import analytics, cs, metrics, race
+from runlog.analyze import analytics, cs, metrics, physiology, race
 from runlog.db import queries
 from runlog.plan import targets
 
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from runlog.analyze.analytics import EffortRecord
     from runlog.analyze.metrics import Run
+    from runlog.analyze.physiology import IntensityDistribution
     from runlog.config import Sex
     from runlog.plan.targets import TrainingZone
 
@@ -29,6 +30,10 @@ _DEFAULT_HR_REST = 50.0
 # Volume/consistency describe *current* training, so use a recent window rather
 # than the whole (possibly sparse early) history.
 _RECENT_DAYS = 90
+# Training *character* (intensity mix, efficiency trend) is how the athlete
+# trains right now, so it uses a shorter rolling window than the fitness anchors
+# (best efforts, VDOT, CTL), which need more history to be stable.
+CHARACTER_DAYS = 56
 
 
 @dataclass(frozen=True)
@@ -98,6 +103,10 @@ class AthleteProfile:
     vdot: float | None = None
     zones: list[TrainingZone] = field(default_factory=list)
     advanced: AdvancedFitness | None = None
+    intensity: IntensityDistribution | None = None
+    polarization_index: float | None = None
+    intensity_by_pace: IntensityDistribution | None = None
+    intensity_window_days: int | None = None
 
 
 def _median_resting_hr(conn: sqlite3.Connection) -> float:
@@ -111,21 +120,58 @@ def _latest(series: Sequence[tuple[datetime, float]]) -> float | None:
     return series[-1][1] if series else None
 
 
+def character_window_start(
+    today: date, character_days: int, since: date | None
+) -> date:
+    """Start of the rolling 'how you train now' window, clamped to the horizon."""
+    start = today - timedelta(days=character_days)
+    if since is not None and since > start:
+        return since
+    return start
+
+
+def _pace_intensity(
+    conn: sqlite3.Connection, runs: Sequence[Run], vdot: float | None
+) -> IntensityDistribution | None:
+    """Pace-based intensity split, a cross-check on the HR-zone one.
+
+    HR-zone classification pushes easy aerobic running into the moderate band
+    for a high-HR runner; splitting by the athlete's own pace bands reads session
+    *intent* instead. Needs a VDOT (for the bands), so returns ``None`` without.
+    """
+    if vdot is None:
+        return None
+    paces = targets.training_paces(vdot)
+    return physiology.pace_intensity_distribution(
+        conn,
+        runs,
+        easy_ceiling_s=paces["Marathon"][1],
+        hard_floor_s=paces["Threshold"][0],
+    )
+
+
 def build_profile(
     conn: sqlite3.Connection,
     hr_max: float | None = None,
     hr_rest: float | None = None,
     sex: Sex | None = None,
     today: date | None = None,
+    since: date | None = None,
+    character_days: int = CHARACTER_DAYS,
 ) -> AthleteProfile:
     """Assemble an :class:`AthleteProfile`.
 
-    All-time data (totals, best efforts, current Fitness/Fatigue/Form) plus
-    recent-window volume/consistency/pace. ``hr_max`` (the athlete's true max)
-    anchors the Karvonen HR zones; falls back to the highest recorded sample.
+    Fitness anchors (totals, best efforts, VDOT/zones, Fitness/Fatigue/Form) span
+    the ``since`` horizon (all history when ``None``); training *character*
+    (intensity mix, efficiency trend) uses the shorter rolling ``character_days``
+    window, so "how you train now" is not diluted by older history. ``hr_max``
+    anchors the Karvonen zones; it falls back to the highest recorded sample.
     """
     today = today or date.today()
-    runs = metrics.canonical_run_activities(conn)
+    runs = metrics.canonical_run_activities(conn, since=since)
+    character = metrics.canonical_run_activities(
+        conn, since=character_window_start(today, character_days, since)
+    )
     recent = metrics.canonical_run_activities(
         conn, since=today - timedelta(days=_RECENT_DAYS)
     )
@@ -140,7 +186,20 @@ def build_profile(
     daily_load = analytics.daily_trimp(runs, hr_max_value, hr_rest_value, sex)
     pmc = analytics.performance_management(daily_load)
     acwr = analytics.acwr_series(daily_load)
-    ef_trend = analytics.linear_trend(analytics.efficiency_factor(runs))
+    ef_trend = analytics.linear_trend(analytics.efficiency_factor(character))
+    intensity = physiology.training_intensity_distribution(
+        conn, character, hr_max_value, hr_rest_value
+    )
+    polarization = (
+        physiology.polarization_index(
+            intensity.easy_pct, intensity.moderate_pct, intensity.hard_pct
+        )
+        if intensity
+        else None
+    )
+    # Match the report/limiter's 1-decimal rounding so the same index reads
+    # identically across report, plan prompt, and watch guidance.
+    polarization = round(polarization, 1) if polarization is not None else None
     best = {
         effort.label: min(s for _, s in effort.progression)
         for effort in analytics.best_effort_progressions(conn, runs)
@@ -185,4 +244,8 @@ def build_profile(
         vdot=round(vdot, 1) if vdot is not None else None,
         zones=zones,
         advanced=build_advanced_fitness(conn, runs),
+        intensity=intensity,
+        polarization_index=polarization,
+        intensity_by_pace=_pace_intensity(conn, character, vdot),
+        intensity_window_days=character_days,
     )

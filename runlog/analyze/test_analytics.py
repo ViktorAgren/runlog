@@ -6,20 +6,37 @@ import math
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
+
 from runlog.analyze import analytics, metrics
 from runlog.analyze.metrics import Run
+from runlog.analyze.streams import StreamSample
 from runlog.db import store
-from runlog.domain import Activity, ActivityId, ActivityRecord, SourceId, StreamPoint
+from runlog.domain import (
+    Activity,
+    ActivityId,
+    ActivityRecord,
+    Lap,
+    SourceId,
+    StreamPoint,
+)
+from runlog.plan.progress import LapSplit
 
 
-def _run(when: datetime, *, avg_hr: float | None = 150.0, moving_s: int = 1800) -> Run:
+def _run(
+    when: datetime,
+    *,
+    avg_hr: float | None = 150.0,
+    moving_s: int = 1800,
+    distance_m: float = 5000.0,
+) -> Run:
     return Run(
         activity_id=ActivityId(1),
         source="strava",
         start=when,
-        distance_m=5000.0,
+        distance_m=distance_m,
         moving_s=moving_s,
-        avg_pace_s_per_km=moving_s / 5,
+        avg_pace_s_per_km=moving_s / (distance_m / 1000),
         avg_hr=avg_hr,
         max_hr=None,
     )
@@ -235,6 +252,260 @@ def test_aerobic_decoupling_flags_second_half_drift() -> None:
     )
     runs = metrics.canonical_run_activities(conn)
     assert analytics.aerobic_decoupling(conn, runs) == [(date(2026, 6, 1), 12.5)]
+
+
+def _laps(
+    *splits: tuple[int, float, float | None, float | None],
+) -> tuple[LapSplit, ...]:
+    return tuple(
+        LapSplit(
+            index=i, seconds=seconds, distance_m=metres, pace_s_per_km=pace, avg_hr=hr
+        )
+        for i, (seconds, metres, pace, hr) in enumerate(splits)
+    )
+
+
+# Activity #16410: warm-up, 5 x 1 km at 4:00/km with 150 m jogs, a 0 m lap of
+# fast 30 s reps the treadmill did not measure, then a walking cool-down.
+_REP_AND_JOG = ((240, 1000.0, 240.0, 166.0), (90, 150.0, 600.0, 150.0))
+_INTERVAL_LAPS = _laps(
+    (974, 2700.0, 360.0, 130.0),
+    *(_REP_AND_JOG * 5),
+    (325, 0.0, None, 151.0),
+    (559, 1240.0, 450.0, 137.0),
+)
+# Activity #16408's shape: 1:30 steady at 6:00/km, then a marathon-pace lap.
+_MP_FINISH_LAPS = _laps((5400, 15000.0, 360.0, 145.0), (1200, 4000.0, 300.0, 156.0))
+
+
+@pytest.mark.parametrize(
+    ("laps", "expected"),
+    [
+        pytest.param(_MP_FINISH_LAPS, range(0, 1), id="marathon-pace-finish"),
+        pytest.param(
+            _laps(
+                (5228, 15000.0, 348.5, 147.0),
+                (922, 3000.0, 307.3, 157.0),
+                (951, 3180.0, 299.1, 162.0),
+            ),
+            range(0, 1),
+            id="two-lap-progression-finish",
+        ),
+        pytest.param(
+            _laps((2880, 8000.0, 360.0, 138.0), (513, 816.0, 628.0, 138.0)),
+            range(0, 1),
+            id="walking-cool-down",
+        ),
+        pytest.param(
+            _laps(
+                (360, 1000.0, 360.0, 145.0),
+                (375, 1000.0, 375.0, 146.0),
+                (345, 1000.0, 345.0, 147.0),
+                (365, 1000.0, 365.0, 148.0),
+            ),
+            range(0, 4),
+            id="even-km-splits",
+        ),
+        pytest.param(
+            _laps(
+                (1800, 5000.0, 360.0, 145.0),
+                (325, 0.0, None, 150.0),
+                (1800, 5000.0, 360.0, 146.0),
+            ),
+            range(0, 3),
+            id="zero-distance-lap-inside",
+        ),
+    ],
+)
+def test_steady_stretch_spans_the_steady_laps(
+    laps: tuple[LapSplit, ...], expected: range
+) -> None:
+    assert analytics.steady_stretch(laps) == expected
+
+
+@pytest.mark.parametrize(
+    "laps",
+    [
+        pytest.param(_INTERVAL_LAPS, id="interval-session"),
+        pytest.param(
+            _laps(
+                (743, 2061.0, 360.0, 134.0),
+                (106, 117.0, 906.0, 112.0),
+                (1274, 5000.0, 255.0, 172.0),
+                (68, 74.0, 919.0, 158.0),
+                (722, 1604.0, 450.0, 138.0),
+            ),
+            id="tempo-between-warm-up-and-cool-down",
+        ),
+        pytest.param(
+            _laps((411, 0.0, None, 160.0), (654, 0.0, None, 170.0)),
+            id="no-lap-with-distance",
+        ),
+    ],
+)
+def test_steady_stretch_none_when_laps_show_no_steady_running(
+    laps: tuple[LapSplit, ...],
+) -> None:
+    assert analytics.steady_stretch(laps) is None
+
+
+@pytest.mark.parametrize(
+    ("summary", "laps", "expected"),
+    [
+        # Without laps the whole run counts: 5000 m in 25 min at 150 bpm.
+        pytest.param((5000.0, 1500, 150.0), (), 1.333, id="no-laps"),
+        # 19 km in 110 min at 147 bpm reads 1.175, but the steady lap alone
+        # (15 km in 90 min at 145 bpm) runs 1.149 m per beat.
+        pytest.param(
+            (19000.0, 6600, 147.0),
+            _MP_FINISH_LAPS,
+            1.149,
+            id="marathon-pace-finish-left-out",
+        ),
+        # The 300 s with no distance is cut: 10 km in 60 min at 150 bpm.
+        pytest.param(
+            (10000.0, 3900, 150.0),
+            _laps(
+                (1800, 5000.0, 360.0, 140.0),
+                (300, 0.0, None, 150.0),
+                (1800, 5000.0, 360.0, 160.0),
+            ),
+            1.111,
+            id="zero-distance-lap-left-out",
+        ),
+        # Activity #13932: the lap's timer kept running through stops that the
+        # run's moving time leaves out; with nothing to cut the run keeps its
+        # own 3880 m in 1532 s at 146 bpm, not the lap's 0.956.
+        pytest.param(
+            (3880.0, 1532, 146.0),
+            _laps((1674, 3884.18, 431.0, 145.6), (1, 0.0, None, None)),
+            1.041,
+            id="nothing-to-cut-keeps-the-run-own",
+        ),
+        # Activity #301's laps carry durations only, so the whole run counts.
+        pytest.param(
+            (5000.0, 1500, 150.0),
+            _laps((411, 0.0, None, 160.0), (654, 0.0, None, 170.0)),
+            1.333,
+            id="laps-without-distance",
+        ),
+        pytest.param((10000.0, 3574, 149.0), _INTERVAL_LAPS, None, id="intervals"),
+        pytest.param((5000.0, 1500, None), (), None, id="run-without-hr"),
+        pytest.param(
+            (10000.0, 3600, 150.0),
+            _laps((1800, 5000.0, 360.0, None), (1800, 5000.0, 360.0, None)),
+            None,
+            id="laps-without-hr",
+        ),
+    ],
+)
+def test_steady_ef_measures_steady_running_only(
+    summary: tuple[float, int, float | None],
+    laps: tuple[LapSplit, ...],
+    expected: float | None,
+) -> None:
+    distance_m, moving_s, avg_hr = summary
+    run = _run(
+        datetime(2026, 6, 1), avg_hr=avg_hr, moving_s=moving_s, distance_m=distance_m
+    )
+    assert analytics.steady_ef(run, laps) == expected
+
+
+def _samples(*legs: tuple[int, float, float]) -> list[StreamSample]:
+    samples: list[StreamSample] = []
+    distance = 0.0
+    for seconds, speed_mps, hr in legs:
+        for _ in range(seconds):
+            samples.append(
+                StreamSample(
+                    offset_s=len(samples),
+                    distance_m=distance,
+                    altitude_m=None,
+                    lat=None,
+                    lng=None,
+                    hr=hr,
+                    velocity_mps=speed_mps,
+                )
+            )
+            distance += speed_mps
+    return samples
+
+
+# A steady hour at 3 m/s whose HR steps from 140 to 147 bpm at halfway, then a
+# 15 min marathon-pace finish at 3.6 m/s and 165 bpm.
+_MP_FINISH_STREAM = _samples((1800, 3.0, 140.0), (1800, 3.0, 147.0), (900, 3.6, 165.0))
+_MP_FINISH_STREAM_LAPS = _laps(
+    (3600, 10800.0, 333.3, 143.5), (900, 3240.0, 277.8, 165.0)
+)
+
+
+@pytest.mark.parametrize(
+    ("laps", "min_distance_m", "expected"),
+    [
+        # Speed-per-HR over the steady hour fades 3/140 -> 3/147: 4.76%.
+        pytest.param(
+            _MP_FINISH_STREAM_LAPS, 8000.0, 4.8, id="progression-finish-left-out"
+        ),
+        # Without laps the faster finish lifts the second half's efficiency:
+        # halves (1800*3/140 + 450*3/147) vs (1350*3/147 + 900*3.6/165), /2250.
+        pytest.param((), 8000.0, 1.2, id="no-laps-whole-run"),
+        pytest.param(
+            _laps((2250, 0.0, None, None), (2250, 0.0, None, None)),
+            8000.0,
+            1.2,
+            id="laps-without-distance-whole-run",
+        ),
+        pytest.param(
+            _MP_FINISH_STREAM_LAPS, 12000.0, None, id="steady-stretch-too-short"
+        ),
+        pytest.param(_INTERVAL_LAPS, 8000.0, None, id="interval-session"),
+    ],
+)
+def test_run_decoupling_measures_the_steady_stretch(
+    laps: tuple[LapSplit, ...], min_distance_m: float, expected: float | None
+) -> None:
+    decoupling = analytics.run_decoupling(_MP_FINISH_STREAM, laps, min_distance_m)
+    assert decoupling == expected
+
+
+def test_aerobic_decoupling_leaves_out_a_marathon_pace_finish() -> None:
+    conn = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(conn)
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("mp-finish"),
+                sport_type="Run",
+                start_time_utc=datetime(2026, 12, 20, 7, tzinfo=UTC),
+                distance_m=14040.0,
+                moving_s=4500,
+                avg_pace_s_per_km=320.5,
+            ),
+            laps=tuple(
+                Lap(
+                    lap_index=lap.index,
+                    elapsed_s=lap.seconds,
+                    distance_m=lap.distance_m,
+                    avg_hr=lap.avg_hr,
+                    avg_pace_s_per_km=lap.pace_s_per_km,
+                )
+                for lap in _MP_FINISH_STREAM_LAPS
+            ),
+            stream=tuple(
+                StreamPoint(
+                    offset_s=s.offset_s,
+                    distance_m=s.distance_m,
+                    hr=s.hr,
+                    velocity_mps=s.velocity_mps,
+                )
+                for s in _MP_FINISH_STREAM
+            ),
+        ),
+    )
+    runs = metrics.canonical_run_activities(conn)
+    assert analytics.aerobic_decoupling(conn, runs) == [(date(2026, 12, 20), 4.8)]
 
 
 def test_fill_daily_zero_fills_rest_days() -> None:
