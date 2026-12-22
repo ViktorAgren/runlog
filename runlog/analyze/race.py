@@ -14,16 +14,22 @@ from __future__ import annotations
 import math
 import statistics
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy import optimize
 
+from runlog.analyze import analytics
+
 if TYPE_CHECKING:
+    import sqlite3
     from collections.abc import Sequence
     from datetime import date
 
+    from runlog.analyze.analytics import EffortRecord
     from runlog.analyze.cs import CsModel
+    from runlog.analyze.metrics import Run
 
 # Riegel's exponent fit to world records; the athlete's own value usually differs.
 _GENERIC_EXPONENT = 1.06
@@ -38,6 +44,10 @@ _MIN_VDOT_SECONDS = 210.0
 # Share of the best effort's VDOT another effort must reach to count as a limit.
 # Below it, the time says how a run was run rather than what the athlete can do.
 _NEAR_LIMIT = 0.95
+# How far around a run to look for something better. Looking back only one training
+# block lets fitness improve without disqualifying the tests it improved on.
+_TEST_LOOKBACK = timedelta(days=120)
+_TEST_LOOKAHEAD = timedelta(days=28)
 # Over less than a doubling of distance, a couple of percent between two efforts
 # swings the fitted exponent across its whole realistic range.
 _MIN_EXPONENT_SPAN = 2.0
@@ -156,6 +166,44 @@ def predict(
         methods=methods,
         anchor=(ref_d, ref_t),
     )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RaceTest:
+    """A run that showed what the athlete could do at the time."""
+
+    effort: EffortRecord  # the run's best effort, by what it was worth
+    vdot: float
+
+
+def select_tests(bests: Sequence[RaceTest]) -> list[RaceTest]:
+    """The runs that nothing in the block before or the weeks after clearly beat."""
+    return [
+        run
+        for run in bests
+        if run.vdot
+        >= _NEAR_LIMIT
+        * max(
+            other.vdot
+            for other in bests
+            if -_TEST_LOOKBACK <= other.effort.when - run.effort.when <= _TEST_LOOKAHEAD
+        )
+    ]
+
+
+def race_tests(conn: sqlite3.Connection, runs: Sequence[Run]) -> list[RaceTest]:
+    """Races and time trials, recognised by what each run's best effort was worth."""
+    bests: list[RaceTest] = []
+    for run in sorted(runs, key=lambda r: r.start):
+        scored = [
+            RaceTest(effort=effort, vdot=value)
+            for effort in analytics.best_effort_records(conn, [run])
+            if effort.seconds >= _MIN_VDOT_SECONDS
+            and (value := vdot(effort.distance_m, effort.seconds)) is not None
+        ]
+        if scored:
+            bests.append(max(scored, key=lambda test: test.vdot))
+    return select_tests(bests)
 
 
 def vdot_series(

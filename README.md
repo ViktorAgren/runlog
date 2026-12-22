@@ -96,9 +96,9 @@ link) and prints status; add `--report` to regenerate the report.
   negative split) and grades its pace and HR against the planned bands
   (`IN BAND` / `FAST OF BAND` / …), flagging new records.
 - **`limiters`** — a deterministic, no-LLM diagnosis that ranks what caps
-  performance across four axes — **engine** (aerobic ceiling: VDOT trend, and
-  under-expression when watch VO2max outruns race-derived VDOT), **speed**
-  (short efforts against the critical-speed curve), **durability** (efficiency
+  performance across four axes — **engine** (aerobic ceiling: VDOT trend over
+  recent races and time trials), **speed** (short efforts against the
+  critical-speed curve, once one was all-out), **durability** (efficiency
   fade, decoupling, Riegel exponent), and **structure** (polarization, monotony,
   ACWR, consistency) — each scored to a common 0–3 severity with a
   research-anchored reason and a prescription. A confidence flag gates the read

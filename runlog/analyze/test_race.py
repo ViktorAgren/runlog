@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
+from pathlib import Path
 
 import pytest
 
-from runlog.analyze import cs, race
+from runlog.analyze import cs, metrics, race
+from runlog.analyze.analytics import EffortRecord
+from runlog.db import store
+from runlog.domain import Activity, ActivityRecord, SourceId, StreamPoint
 
 
 def test_vdot_matches_daniels_table() -> None:
@@ -20,6 +24,54 @@ def test_vdot_drops_physiologically_impossible_values() -> None:
     assert race.vdot(5000, 90) is None
     # A slow-but-real 5 km in 30 min scores inside the plausible band.
     assert race.vdot(5000, 1800) is not None
+
+
+def _best(day: date, vdot: float) -> race.RaceTest:
+    return race.RaceTest(effort=EffortRecord("5k", 5000.0, 1200.0, day), vdot=vdot)
+
+
+def test_select_tests_keeps_runs_nothing_around_them_clearly_beat() -> None:
+    bests = [
+        _best(date(2026, 1, 5), 40.0),  # beaten by over 5% within four weeks
+        _best(date(2026, 1, 20), 44.0),
+        _best(date(2026, 2, 10), 41.0),  # training, against January's test
+        _best(date(2026, 4, 1), 43.0),  # a slower day, but still a test
+        _best(date(2026, 8, 20), 41.5),  # January is out of reach by now
+        _best(date(2026, 11, 1), 47.0),  # progress does not undo August's test
+    ]
+    assert race.select_tests(bests) == [bests[1], bests[3], bests[4], bests[5]]
+
+
+def test_race_tests_scores_each_run_by_its_best_effort(tmp_path: Path) -> None:
+    conn = store.connect(tmp_path / "runlog.db")
+    store.init_db(conn)
+    for day, distance_m, seconds in (
+        (date(2026, 6, 1), 5000, 1250),
+        (date(2026, 6, 4), 5000, 1700),  # an easy run
+    ):
+        speed = distance_m / seconds
+        store.store_record(
+            conn,
+            ActivityRecord(
+                activity=Activity(
+                    source="strava",
+                    source_id=SourceId(day.isoformat()),
+                    sport_type="Run",
+                    start_time_utc=datetime(day.year, day.month, day.day, tzinfo=UTC),
+                    distance_m=float(distance_m),
+                    moving_s=seconds,
+                    avg_pace_s_per_km=1000 / speed,
+                ),
+                stream=tuple(
+                    StreamPoint(offset_s=i, distance_m=speed * i, velocity_mps=speed)
+                    for i in range(seconds + 1)
+                ),
+            ),
+        )
+    tests = race.race_tests(conn, metrics.canonical_run_activities(conn))
+    assert [(t.effort, round(t.vdot, 2)) for t in tests] == [
+        (EffortRecord("5k", 5000.0, 1250.0, date(2026, 6, 1)), 47.48)
+    ]
 
 
 def test_vdot_series_tracks_each_window() -> None:

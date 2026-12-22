@@ -125,7 +125,7 @@ def test_limiters_section_renders_primary_and_prescriptions() -> None:
                 "speed",
                 3.0,
                 ("short efforts +10% vs your CS curve",),
-                "Weekly strides and hill sprints.",
+                "Weekly strides.",
             ),
             LimiterFinding(
                 "engine", 0.0, ("VDOT 46.1 rising (+0.5/mo)",), "Add a 2nd quality day."
@@ -154,7 +154,7 @@ def test_limiters_section_renders_primary_and_prescriptions() -> None:
         "=" * 40,
         "Primary: speed (severity 3.0/3, confidence high)",
         "Speed       3.0  short efforts +10% vs your CS curve",
-        "            -> Weekly strides and hill sprints.",
+        "            -> Weekly strides.",
         "Engine      0.0  VDOT 46.1 rising (+0.5/mo)",
         "Durability  0.0  fatigue resistance near reference",
         "Structure   0.0  distribution & consistency on track",

@@ -1037,8 +1037,9 @@ def _run(
     advanced = summary.advanced_section(cs_model, readiness_latest, readiness_r)
     if advanced:
         text += "\n" + advanced
-    # All-time ability read (like `runlog limiters`), independent of --since.
-    limiter_card = limiters.build_limiters(conn, hr_max_value, hr_rest_value, sex)
+    limiter_card = limiters.build_limiters(
+        conn, hr_max_value, hr_rest_value, sex, since=since
+    )
     text += "\n" + summary.limiters_section(limiter_card)
     quarantined = metrics.quarantined_count(conn)
     if quarantined:

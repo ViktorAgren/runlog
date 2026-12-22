@@ -16,13 +16,10 @@ from runlog.plan.progress import WorkoutDetail
 from runlog.plan.schedule import PlannedSession
 
 _ENGINE_RX = (
-    "Add a 2nd quality day: weekly LT2 threshold plus fortnightly vVO2max reps "
-    "(3-5 min) to lift the aerobic ceiling."
+    "Two quality days a week: LT2 threshold and vVO2max reps (3-5 min) to lift "
+    "the aerobic ceiling."
 )
-_SPEED_RX = (
-    "Weekly neuromuscular speed: strides / short reps (10-20 x 100-200 m) "
-    "and hill sprints."
-)
+_SPEED_RX = "Weekly neuromuscular speed: strides / short reps (10-20 x 100-200 m)."
 _DURABILITY_RX = (
     "Progress the long run and add tempo-finish long runs; hold weekly "
     "aerobic volume to build fatigue resistance."
@@ -245,7 +242,7 @@ def test_render_limiters_full_card() -> None:
                 _SPEED_RX,
             ),
             LimiterFinding(
-                "engine", 0.0, ("VDOT 60.0 rising (+0.5/mo) · VO2max 60.0",), _ENGINE_RX
+                "engine", 0.0, ("VDOT 60.0, rising (+0.5/mo) over 4 tests",), _ENGINE_RX
             ),
             LimiterFinding(
                 "durability",
@@ -271,7 +268,7 @@ def test_render_limiters_full_card() -> None:
         "Curve       short +5% · long +0% vs CS prediction",
         f"Speed       2.0 · {_SPEED_REASON}",
         f"  do        {_SPEED_RX}",
-        "Engine      0.0 · VDOT 60.0 rising (+0.5/mo) · VO2max 60.0",
+        "Engine      0.0 · VDOT 60.0, rising (+0.5/mo) over 4 tests",
         f"  do        {_ENGINE_RX}",
         "Durability  0.0 · fatigue resistance near reference",
         f"  do        {_DURABILITY_RX}",
