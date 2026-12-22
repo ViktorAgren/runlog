@@ -47,7 +47,7 @@ _HR_BAND = re.compile(r"(\d{2,3})\s*-\s*(\d{2,3})")
 _HR_CAP = re.compile(r"[≤<]\s*(\d{2,3})")
 # Upper case only: "Race-pace reps" is a workout, not a race.
 _RACE = re.compile(r"\bRACE\b")
-_TEST = re.compile(r"\b(?:RACE|CHECKPOINT|TT)\b")
+_TEST = re.compile(r"\b(?:RACE|CHECKPOINT|TIME TRIAL|TT)\b")
 _RACE_DISTANCE = re.compile(r"([\d.]+)\s*km?\b")
 # "4×[6 min T · 90 s jog]": the brackets mark the main set, which keeps short
 # add-ons such as "6×30 s fast" out.

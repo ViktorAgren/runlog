@@ -105,6 +105,7 @@ def test_race_goal_reads_the_race_row(row: str, expected: RaceGoal | None) -> No
         ("🏁 10k RACE", 10000.0),
         ("10k CHECKPOINT (TM)", 10000.0),
         ("5 km TT", 5000.0),
+        ("5k TIME TRIAL", 5000.0),
         ("RACE", None),
         ("Race-pace 10k", None),
         ("Easy", None),
