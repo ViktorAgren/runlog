@@ -14,6 +14,7 @@ table in the same file).
 
 from __future__ import annotations
 
+import itertools
 import re
 from calendar import monthrange
 from dataclasses import dataclass
@@ -70,6 +71,9 @@ _BLOCK_NUMBER = re.compile(r"^\d+\s*·\s*")
 _LIGHTER_WEEK = 0.8
 # The zone table gives a belt speed next to each band: "12.4-12.9 km/h · set 12.6".
 _BELT_SPEED = re.compile(r"km/h\b.*\bset\s+(\d+(?:\.\d+)?)")
+_RPE = re.compile(r"^\d{1,2}(?:-\d{1,2})?$")
+_MARKS = re.compile(r"\*\*|`")
+_ITALICS = re.compile(r"\*([^*]+)\*")
 # Dates run forward through a plan, but may step back this far: to a table revising
 # earlier weeks, or to the start of a plan edited months after it began.
 _STEP_BACK = timedelta(days=150)
@@ -175,6 +179,15 @@ class BeltSpeed:
 
     zone: str  # as written, e.g. "Interval (VO2)"
     kmh: float
+    rpe: str | None = None  # effort out of ten, e.g. "6-7"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WeekNote:
+    """What the plan says about a week, below its sessions."""
+
+    monday: date
+    text: str
 
 
 @dataclass(frozen=True)
@@ -185,6 +198,7 @@ class PlanSchedule:
     outline: tuple[OutlinedWeek, ...] = ()
     phases: tuple[Phase, ...] = ()
     belt_speeds: tuple[BeltSpeed, ...] = ()
+    notes: tuple[WeekNote, ...] = ()
 
     def session_on(self, day: date) -> PlannedSession | None:
         return next((s for s in self.sessions if s.day == day), None)
@@ -192,6 +206,10 @@ class PlanSchedule:
     def belt_kmh(self, zone: str) -> float | None:
         """The belt speed of the zone with ``zone`` in its name, in lower case."""
         return next((b.kmh for b in self.belt_speeds if zone in b.zone.lower()), None)
+
+    def rpe(self, zone: str) -> str | None:
+        """How hard running in a zone should feel, found the same way."""
+        return next((b.rpe for b in self.belt_speeds if zone in b.zone.lower()), None)
 
     @property
     def race(self) -> PlannedSession | None:
@@ -340,11 +358,38 @@ def _outlined_weeks(cells: Sequence[str], near: date) -> list[OutlinedWeek]:
 
 def _belt_speeds(rows: Iterable[Sequence[str]]) -> tuple[BeltSpeed, ...]:
     return tuple(
-        BeltSpeed(zone=cells[0], kmh=float(speed.group(1)))
+        BeltSpeed(
+            zone=cells[0],
+            kmh=float(speed.group(1)),
+            rpe=next((c for c in cells if _RPE.match(_normalize_dashes(c))), None),
+        )
         for cells in rows
         for cell in cells
         if (speed := _BELT_SPEED.search(cell)) is not None
     )
+
+
+def _week_notes(text: str, plan_date: date) -> tuple[WeekNote, ...]:
+    """The first paragraph in italics below each week's sessions."""
+    days = session_days(text, plan_date)
+    notes: dict[date, str] = {}
+    monday: date | None = None
+    numbered = enumerate(text.splitlines())
+    for is_blank, lines in itertools.groupby(
+        numbered, lambda line: not line[1].strip()
+    ):
+        if is_blank:
+            continue
+        paragraph = list(lines)
+        dated = [days[number] for number, _line in paragraph if number in days]
+        words = " ".join(line.strip() for _number, line in paragraph)
+        if dated:
+            monday = monday_of(dated[-1])
+        elif words.startswith("#"):
+            monday = None
+        elif monday and (note := _ITALICS.fullmatch(_MARKS.sub("", words))):
+            notes.setdefault(monday, note.group(1))
+    return tuple(WeekNote(monday=day, text=note) for day, note in notes.items())
 
 
 def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
@@ -389,4 +434,5 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
             for name, weeks in blocks
         ),
         belt_speeds=_belt_speeds(rows),
+        notes=_week_notes(text, plan_date),
     )
