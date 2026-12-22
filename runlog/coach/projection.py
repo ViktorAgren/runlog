@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Literal, get_args
 from runlog.analyze import analytics
 from runlog.plan import progress
 from runlog.plan.profile import CHARACTER_DAYS
+from runlog.plan.schedule import monday_of
 
 if TYPE_CHECKING:
     import sqlite3
@@ -106,10 +107,6 @@ class Outlook:
     peak: RatioPeak | None
 
 
-def _monday(day: date) -> date:
-    return day - timedelta(days=day.weekday())
-
-
 def _kind(minutes: float, has_reps: bool) -> Kind:
     if has_reps:
         return "reps"
@@ -158,7 +155,7 @@ def _outlined_days(
     """Weeks known only by their hours, in the shape of the longest dated week."""
     weeks: dict[date, list[TrainingDay]] = defaultdict(list)
     for day in dated:
-        weeks[_monday(day.day)].append(day)
+        weeks[monday_of(day.day)].append(day)
     monday, shape = max(weeks.items(), key=lambda week: sum(d.minutes for d in week[1]))
     length = sum(d.minutes for d in shape)
     return [
@@ -177,10 +174,10 @@ def _planned_days(
     schedule: PlanSchedule, rates: dict[Kind, float], first: date, race_day: date
 ) -> list[TrainingDay] | None:
     """Training from ``first`` to the race; None when the plan leaves a week blank."""
-    known = {_monday(s.day) for s in schedule.sessions}
+    known = {monday_of(s.day) for s in schedule.sessions}
     known |= {week.monday for week in schedule.outline}
-    span = (_monday(race_day) - _monday(first)).days // 7
-    if any(_monday(first) + n * _WEEK not in known for n in range(span + 1)):
+    span = (monday_of(race_day) - monday_of(first)).days // 7
+    if any(monday_of(first) + n * _WEEK not in known for n in range(span + 1)):
         return None
     dated = _dated_days(schedule, rates)
     if not dated:
@@ -226,7 +223,7 @@ def _more_load(
         if s.test_distance_m is not None and start <= s.day < race_day
     ]
     after_test = min(tests, default=None)
-    first, last = _monday(after_test or start) + _WEEK, race_day - _TAPER
+    first, last = monday_of(after_test or start) + _WEEK, race_day - _TAPER
     if first > last:
         return None
     heavier = _with_more_load(ahead, _EXTRA, first, last)
@@ -261,7 +258,7 @@ def project(
     days, eve = [*done, *ahead], race.day - _DAY
     points, ratios = _carry_forward(days, eve)
     outlined = {week.monday for week in schedule.outline}
-    monday, weeks = _monday(through + _DAY), []
+    monday, weeks = monday_of(through + _DAY), []
     while monday <= eve:
         inside = [p for p in points if monday <= p.day < monday + _WEEK]
         training = [d for d in days if monday <= d.day < monday + _WEEK]
@@ -298,14 +295,14 @@ def what_if(projection: Projection, extra: float, lost_week: date | None) -> Out
     days = projection.planned
     if (more := projection.more) is not None:
         days = tuple(_with_more_load(days, extra, more.first, more.last))
-    kept = [day for day in days if _monday(day.day) != lost_week]
+    kept = [day for day in days if monday_of(day.day) != lost_week]
     eve = projection.race_morning.day
     points, ratios = _carry_forward([*projection.done, *kept], eve)
     start = projection.ahead[0].day
     peaks = [
-        RatioPeak(ratio=ratio, monday=_monday(day))
+        RatioPeak(ratio=ratio, monday=monday_of(day))
         for day, ratio in ratios.items()
-        if day >= _monday(start)
+        if day >= monday_of(start)
     ]
     return Outlook(
         ahead=tuple(point for point in points if point.day >= start),

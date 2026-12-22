@@ -14,6 +14,7 @@ from runlog.analyze import metrics
 from runlog.coach import daily
 from runlog.db import queries
 from runlog.plan import adherence, grading
+from runlog.plan.schedule import monday_of
 
 if TYPE_CHECKING:
     import sqlite3
@@ -96,10 +97,6 @@ def _review_week(
     )
 
 
-def _monday(day: date) -> date:
-    return day - timedelta(days=day.weekday())
-
-
 def review_plan(
     schedule: PlanSchedule, runs: Sequence[WorkoutDetail], today: date
 ) -> tuple[WeekReview, ...]:
@@ -107,7 +104,7 @@ def review_plan(
     # A session still ahead is not done by an extra run earlier in the week.
     due = [session for session in schedule.sessions if session.day <= today]
     done = adherence.match_runs(due, runs)
-    mondays = sorted({_monday(s.day) for s in schedule.sessions if not s.is_rest})
+    mondays = sorted({monday_of(s.day) for s in schedule.sessions if not s.is_rest})
     return tuple(
         _review_week(monday, schedule.sessions, runs, done, today) for monday in mondays
     )
@@ -117,7 +114,7 @@ def review_weeks(
     schedule: PlanSchedule, runs: Sequence[WorkoutDetail], today: date
 ) -> tuple[WeekReview, ...]:
     """The last finished week and the one under way, where the plan has sessions."""
-    first = _monday(today - timedelta(days=6))
+    first = monday_of(today - timedelta(days=6))
     return tuple(
         week
         for week in review_plan(schedule, runs, today)

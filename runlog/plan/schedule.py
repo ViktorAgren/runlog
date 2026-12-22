@@ -224,6 +224,11 @@ def load_schedule(path: Path) -> PlanSchedule:
     return parse_schedule(path.read_text(encoding="utf-8"), path, fallback)
 
 
+def monday_of(day: date) -> date:
+    """The Monday that opens a day's week."""
+    return day - timedelta(days=day.weekday())
+
+
 def _normalize_dashes(cell: str) -> str:
     return cell.replace("–", "-").replace("—", "-").replace("−", "-")
 
@@ -318,7 +323,7 @@ def _outlined_weeks(cells: Sequence[str], near: date) -> list[OutlinedWeek]:
     last = _parse_day(dates[0].group(2), first) if first else None
     if first is None or last is None or last < first:
         return []
-    monday = first - timedelta(days=first.weekday())
+    monday = monday_of(first)
     count = (last - monday).days // 7 + 1
     from_h, from_min, to_h, to_min = hours[0].groups()
     opening = int(from_h) * 60 + int(from_min)
@@ -364,7 +369,7 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
             is_rest="rest" in kind.lower(),
             is_race=_RACE.search(kind) is not None,
         )
-    dated = {day - timedelta(days=day.weekday()) for day in by_day}
+    dated = {monday_of(day) for day in by_day}
     rows = [_cells(line) for line in text.splitlines()]
     blocks = [
         (cells[0], weeks)
