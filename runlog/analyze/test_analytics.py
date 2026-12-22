@@ -302,6 +302,42 @@ def test_best_effort_records_averages_heart_rate_inside_the_effort() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("covered_m", "expected"),
+    [
+        (1992, [("2k", 2000.0, 500.0)]),
+        (1984, []),
+    ],
+)
+def test_best_effort_records_counts_a_distance_that_ends_a_few_metres_short(
+    covered_m: int, expected: list[tuple[str, float, float]]
+) -> None:
+    conn = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(conn)
+    seconds = covered_m // 4  # at 4 m/s the whole 2 km takes 500 s
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("tt"),
+                sport_type="Run",
+                start_time_utc=datetime(2026, 6, 1, 7, tzinfo=UTC),
+                distance_m=float(covered_m),
+                moving_s=seconds,
+            ),
+            stream=tuple(
+                StreamPoint(offset_s=t, distance_m=4.0 * t) for t in range(seconds + 1)
+            ),
+        ),
+    )
+    runs = metrics.canonical_run_activities(conn)
+    assert [
+        (e.label, e.distance_m, round(e.seconds, 6))
+        for e in analytics.best_effort_records(conn, runs, [("2k", 2000.0)])
+    ] == expected
+
+
 def test_mean_ef_averages_speed_per_hr_and_drops_zero_hr() -> None:
     # ratios 10/100 and 10/200 -> mean 0.075; the hr<=0 sample is dropped.
     assert math.isclose(

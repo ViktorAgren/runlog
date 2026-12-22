@@ -457,6 +457,9 @@ _MAX_STEP_SPEED_MPS = 8.0
 # a watch's normal error, so one position fix near the finish does not cost a whole
 # race. Over 1 km it is 5 m, less than any jump, so none can fake a short record.
 _MAX_JUMP_SHARE = 0.005
+# A distance run on its own can end a little short: 10 km on a belt may log 9,994 m.
+# With at most this share missing it still counts, at the pace it was run.
+_MAX_SHORT_SHARE = 0.005
 
 
 def _jumped_distance(points: Sequence[tuple[int, float]]) -> list[float]:
@@ -534,11 +537,14 @@ def best_effort_records(
         stream = _stream(conn, run.activity_id)
         points = [(o, d) for o, d, _hr, _v in stream]
         for label, target in distances:
-            stretch = _fastest_stretch(points, target)
+            stretch = _fastest_stretch(points, target) or _fastest_stretch(
+                points, (1 - _MAX_SHORT_SHARE) * target
+            )
             if stretch is None:
                 continue
             start, end = stretch
-            seconds = float(points[end][0] - points[start][0])
+            covered = points[end][1] - points[start][1]
+            seconds = (points[end][0] - points[start][0]) * max(1.0, target / covered)
             if label in best and seconds >= best[label].seconds:
                 continue
             beats = [
