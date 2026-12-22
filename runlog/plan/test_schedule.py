@@ -170,6 +170,32 @@ def test_year_rollover_for_december_plan() -> None:
     assert [s.day for s in parsed.sessions] == [date(2026, 12, 22), date(2027, 1, 4)]
 
 
+def test_dates_stay_in_order_whenever_the_plan_was_edited() -> None:
+    text = """| Date | Day | Type | Pace | HR | Session |
+|---|---|---|---|---|---|
+| Dec 30 | Wed | Easy | 6:00-6:40/km | ≤150 | 60 min |
+| Jan 4 | Mon | Easy | 6:00-6:40/km | ≤150 | 60 min |
+| Jul 25 | Sun | 10k RACE | 3:54/km | max | go |
+| Jul 24 | Sat | Rest | — | — | a later table may go back in time |
+"""
+    expected = [
+        date(2026, 12, 30),
+        date(2027, 1, 4),
+        date(2027, 7, 24),
+        date(2027, 7, 25),
+    ]
+    edits = (date(2026, 12, 13), date(2027, 1, 10), date(2027, 5, 20))
+    assert [
+        [s.day for s in schedule.parse_schedule(text, Path("p.md"), day).sessions]
+        for day in edits
+    ] == [expected] * 3
+
+
+def test_a_day_the_month_does_not_have_is_not_a_session() -> None:
+    text = "| Feb 30 | Tue | Easy | 6:00-6:40/km | ≤150 | 60 min |"
+    assert _parse(text).sessions == ()
+
+
 def test_zone_table_and_headers_are_skipped() -> None:
     # The snippet contains the zones table and header/separator rows; only the
     # four dated session rows must parse.

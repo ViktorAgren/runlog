@@ -15,8 +15,9 @@ table in the same file).
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from runlog.domain import RaceGoal
@@ -60,8 +61,9 @@ _LEADING_CLOCK = re.compile(r"^(\d+):(\d{2})\b")
 _EASY_KIND = re.compile(r"^(?:easy|recovery|long|strides)\b", re.IGNORECASE)
 _REVISED = re.compile(r"Revised (\d{4}-\d{2}-\d{2})")
 _ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-# A session dated further than this before the plan date belongs to next year.
-_ROLLOVER_DAYS = 180
+# Dates run forward through a plan, but may step back this far: to a table revising
+# earlier weeks, or to the start of a plan edited months after it began.
+_STEP_BACK = timedelta(days=150)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -212,15 +214,18 @@ def _parse_hr(cell: str) -> tuple[int | None, int | None]:
     return None, int(cap.group(1)) if cap else None
 
 
-def _parse_day(cell: str, anchor: date) -> date | None:
-    """Resolve "Jul 23" against the plan's year, rolling Dec->Jan forward."""
+def _parse_day(cell: str, near: date) -> date | None:
+    """Resolve "Jul 23" to the first such day from ``_STEP_BACK`` before ``near``."""
     match = _DAY_CELL.match(cell.strip())
     if match is None or match.group(1) not in _MONTHS:
         return None
-    day = date(anchor.year, _MONTHS[match.group(1)], int(match.group(2)))
-    if (anchor - day).days > _ROLLOVER_DAYS:
-        return date(anchor.year + 1, day.month, day.day)
-    return day
+    month, number = _MONTHS[match.group(1)], int(match.group(2))
+    days = (
+        date(year, month, number)
+        for year in (near.year - 1, near.year, near.year + 1)
+        if 1 <= number <= monthrange(year, month)[1]
+    )
+    return next((day for day in days if day >= near - _STEP_BACK), None)
 
 
 def _plan_date(text: str, fallback: date) -> date:
@@ -237,6 +242,9 @@ def _plan_date(text: str, fallback: date) -> date:
 def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
     """Extract every dated session row; non-matching lines are ignored."""
     plan_date = _plan_date(text, fallback_date)
+    # Each row is dated from the one before it: the plan date moves with every edit,
+    # so on its own it would send December's sessions to the wrong year in January.
+    near = plan_date
     by_day: dict[date, PlannedSession] = {}
     for line in text.splitlines():
         if not line.lstrip().startswith("|"):
@@ -245,9 +253,10 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
         cells = [cell.strip() for cell in plain.strip("|").split("|")]
         if len(cells) < 6:
             continue
-        day = _parse_day(cells[0], plan_date)
+        day = _parse_day(cells[0], near)
         if day is None:
             continue
+        near = day
         kind = cells[2]
         pace_low, pace_high = _parse_pace(cells[3])
         hr_low, hr_high = _parse_hr(cells[4])
