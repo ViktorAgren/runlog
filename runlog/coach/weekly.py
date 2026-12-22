@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import date
 
+    from runlog.analyze.metrics import Run
     from runlog.plan.grading import SessionGrade
     from runlog.plan.progress import WorkoutDetail
     from runlog.plan.schedule import PlannedSession, PlanSchedule
@@ -122,6 +123,14 @@ def review_weeks(
     )
 
 
+def data_through(conn: sqlite3.Connection, runs: Sequence[Run]) -> date | None:
+    """The last day the imported data covers; None without any data."""
+    known = [run.start.date() for run in runs]
+    if (health_through := queries.health_data_through(conn)) is not None:
+        known.append(health_through)
+    return max(known, default=None)
+
+
 def build_weekly(
     conn: sqlite3.Connection,
     schedule: PlanSchedule,
@@ -131,10 +140,7 @@ def build_weekly(
 ) -> WeeklyCard:
     """The weekly review as of the last day the imported data covers."""
     runs = metrics.canonical_run_activities(conn)
-    known = [run.start.date() for run in runs]
-    if (health_through := queries.health_data_through(conn)) is not None:
-        known.append(health_through)
-    through = max(known, default=None)
+    through = data_through(conn, runs)
     if through is None:
         return WeeklyCard(day=today, plan=schedule.path.name, through=None, weeks=())
     workouts = daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest)

@@ -57,7 +57,9 @@ def _record_report(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     def fake_run(db_path: Path, out_dir: Path, **kwargs: object) -> SimpleNamespace:
         captured.update(kwargs)
         return SimpleNamespace(
-            report_html=out_dir / "report.html", road_text="ROAD TO 41:00 — BEHIND"
+            report_html=out_dir / "report.html",
+            plan_html=out_dir / "plan.html" if kwargs["schedule"] else None,
+            road_text="ROAD TO 41:00 — BEHIND",
         )
 
     monkeypatch.setattr("runlog.analyze.report.run", fake_run)
@@ -189,6 +191,7 @@ def test_cli_weekly_imports_reviews_and_reports(
     assert out.endswith(
         "\nROAD TO 41:00 — BEHIND\n\n"
         f"Report: {data_dir / 'reports' / 'report.html'}\n"
+        f"Plan: {data_dir / 'reports' / 'plan.html'}\n"
     )
 
 

@@ -106,6 +106,7 @@ class ReportModel:
     summary: str = ""  # the analyst narrative, shown as the report's abstract
     today: TodayPlan | None = None  # prescriptive guidance block, when available
     road: RoadPage | None = None  # None without a goal race to hold tests against
+    plan_link: str | None = None  # to the plan's own page, when there is a plan
     provenance: str = ""  # HR model and its source, shown under the status
     coverage: list[tuple[str, str]] = field(
         default_factory=list

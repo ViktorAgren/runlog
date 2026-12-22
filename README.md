@@ -92,6 +92,9 @@ instead and prints status; add `--report` to regenerate the report.
   trial against the line to the target time, a prediction for each test made only
   from the runs before it, heart rate at the same treadmill speeds in between, and
   the plan's load run forward to race day: fitness, form and ACWR week by week.
+  A plan also gets a page of its own, `plan.html`: every session with its treadmill
+  speeds and the run that did it, and what more training or a week lost to illness
+  would do to fitness and form on race morning.
   `--since DATE` limits the window, `--weeks N` the summary length,
   `--min-distance KM` drops aborted starts, and `--hr-max BPM` overrides the
   configured max.
@@ -105,9 +108,9 @@ instead and prints status; add `--report` to regenerate the report.
 - **`weekly`** — the Sunday review. Imports the newest Strava and Apple exports
   found in `~/Downloads` (`--downloads DIR` for another folder), then lists every
   planned session of the last finished week and the current one as done, moved,
-  missed or still to do, each graded like `last`, rebuilds the report from
-  `analysis_since` in `athlete.toml` and prints whether the goal race is on track,
-  new paces after a test, and where the rest of the plan leads.
+  missed or still to do, each graded like `last`, rebuilds the report and the
+  plan's page from `analysis_since` in `athlete.toml` and prints whether the goal
+  race is on track, new paces after a test, and where the rest of the plan leads.
   A session run on another day is recognised by its reps or its length.
 - **`paces`** — after a race or time trial, proposes new threshold and VO2 bands
   with their treadmill speeds. The test suggests them, the last two sessions in each

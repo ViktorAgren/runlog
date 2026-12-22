@@ -32,6 +32,7 @@ from runlog.analyze import (
     metrics,
     persist,
     physiology,
+    plan_page,
     race,
     readiness,
     records,
@@ -54,6 +55,7 @@ from runlog.analyze.series import Scalar, from_trends
 from runlog.coach import daily as coach_daily
 from runlog.coach import limiters, paces, projection, render
 from runlog.coach import road as roads
+from runlog.coach.weekly import data_through, review_plan
 from runlog.db import queries, store
 from runlog.plan.profile import CHARACTER_DAYS, character_window_start
 
@@ -63,6 +65,7 @@ if TYPE_CHECKING:
     from datetime import date
     from pathlib import Path
 
+    from runlog.analyze.plan_page import PlanPage
     from runlog.config import Athlete, Sex
     from runlog.plan.schedule import PlanSchedule
 
@@ -168,6 +171,7 @@ class ReportResult:
     gallery_html: Path | None = None
     catalog_html: Path | None = None
     index_html: Path | None = None
+    plan_html: Path | None = None  # None without a plan
     road_text: str = ""  # is the goal race on track; empty without one
 
 
@@ -814,6 +818,11 @@ def _run(
     race_forecast = _race_forecast(conn, runs, db_path)
     today = datetime.now().date()
     road = roads.build_road(conn, schedule, runs, today) if schedule else None
+    workouts = (
+        coach_daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest)
+        if schedule
+        else []
+    )
     proposal = None
     plan_ahead = None
     road_charts: list[Path] = []
@@ -821,7 +830,7 @@ def _run(
         proposal = paces.propose(
             schedule,
             [past.test for past in road.past],
-            coach_daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest),
+            workouts,
             today,
         )
         road_charts.append(charts.road_chart(road, training_dir))
@@ -833,6 +842,11 @@ def _run(
         if plan_ahead is not None:
             road_charts.append(charts.plan_ahead_chart(plan_ahead, training_dir))
         produced += road_charts
+    plan_view = None
+    through = data_through(conn, runs)
+    if schedule is not None and schedule.sessions and through is not None:
+        reviews = review_plan(schedule, workouts, min(today, through))
+        plan_view = plan_page.build_page(schedule, reviews, through, road, plan_ahead)
 
     # Advanced models: Critical Speed from best efforts, and a daily readiness
     # score from the recovery markers (with its link to performance). Skip-empty
@@ -1199,14 +1213,21 @@ def _run(
             if road
             else None
         ),
+        plan_link="plan.html" if plan_view else None,
     )
+    plan_html = _write_plan(conn, plan_view, out_dir) if plan_view else None
     report_html = html_report.render(model, out_dir)
     gallery_html = html_report.render_gallery(model, out_dir)
     catalog_html = html_report.render_catalog(catalog_rows, out_dir)
     figure_count = sum(
         1 for s in model.all_sections for f in s.figures if (out_dir / f.path).exists()
     )
-    index_html = html_report.render_index(figure_count, len(catalog_rows), out_dir)
+    index_html = html_report.render_index(
+        figure_count,
+        len(catalog_rows),
+        out_dir,
+        plan_view.title if plan_view else None,
+    )
     return ReportResult(
         charts=produced,
         summary_text=text,
@@ -1216,10 +1237,19 @@ def _run(
         gallery_html=gallery_html,
         catalog_html=catalog_html,
         index_html=index_html,
+        plan_html=plan_html,
         road_text=(
             render.render_goal(road, proposal, plan_ahead, hr_max_value) if road else ""
         ),
     )
+
+
+def _write_plan(conn: sqlite3.Connection, page: PlanPage, out_dir: Path) -> Path:
+    traces = {
+        run_id: plan_page.trace(streams.full_stream(conn, run_id))
+        for run_id in page.runs
+    }
+    return html_report.render_plan(page, traces, out_dir)
 
 
 def _hr_provenance(

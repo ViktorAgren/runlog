@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -261,6 +262,7 @@ def test_report_run_writes_charts_and_summary(tmp_path: Path) -> None:
     assert "Performance limiters" in result.summary_text
     assert result.report_html is not None
     assert "Primary limiter" in result.report_html.read_text()
+    assert result.plan_html is None  # there is no plan to lay out
     # The dedicated browsable pages are emitted beside the report.
     assert result.index_html is not None and result.index_html.exists()
     assert (
@@ -358,6 +360,7 @@ def test_report_run_opens_on_the_road_to_the_plans_race(tmp_path: Path) -> None:
     result = report.run(db_path, tmp_path / "out", schedule=plan)
 
     assert result.report_html is not None and result.gallery_html is not None
+    assert result.plan_html is not None and result.index_html is not None
     html = result.report_html.read_text()
     assert (
         result.road_text.splitlines()[0],
@@ -365,6 +368,39 @@ def test_report_run_opens_on_the_road_to_the_plans_race(tmp_path: Path) -> None:
         '<button class="tab active" data-tab="road"' in html,
         "Tests against the line to the goal" in result.gallery_html.read_text(),
     ) == ("ROAD TO 41:00 — BEHIND", True, True, True)
+    assert (
+        result.plan_html.name,
+        "<title>Road to 41:00</title>" in result.plan_html.read_text(),
+        '<a class="tab" href="plan.html">Plan</a>' in html,
+        "Road to 41:00 &rarr;" in result.index_html.read_text(),
+    ) == ("plan.html", True, True, True)
+
+
+def test_report_run_shows_what_was_run_on_the_plans_page(tmp_path: Path) -> None:
+    db_path = tmp_path / "runlog.db"
+    conn = store.connect(db_path)
+    store.init_db(conn)
+    _add_continuous_run(conn, datetime(2026, 6, 9, 7, tzinfo=UTC))
+    conn.close()
+    plan = parse_schedule(
+        "# Plan 2026-06-08\n"
+        "| Jun 9 | Tue | Easy | 5:30-6:10/km | ≤150 | 12 min |\n"
+        "| Jun 10 | Wed | Easy | 5:30-6:10/km | ≤150 | 12 min |\n",
+        Path("plan.md"),
+        date(2026, 6, 8),
+    )
+
+    result = report.run(db_path, tmp_path / "out", schedule=plan)
+
+    assert result.plan_html is not None
+    embedded = result.plan_html.read_text().split('id="data">')[1]
+    data = json.loads(embedded.split("</script>")[0])
+    _monday, tuesday, wednesday, *_rest = data["page"]["weeks"][0]["days"]
+    assert (
+        data["page"]["title"],
+        (tuesday["status"], wednesday["status"], wednesday["run"]),
+        [len(trace) for trace in data["traces"].values()],
+    ) == ("Training plan", ("DONE", "OPEN", None), [70])
 
 
 def test_ensemble_race_predictions_empty_without_efforts() -> None:
