@@ -355,6 +355,11 @@ def test_ensemble_race_predictions_are_monotonic_in_distance() -> None:
     assert preds["5k"] < preds["10k"] < preds["Half"]
 
 
+def test_vdot_race_context_prints_times_worth_the_headline_vdot() -> None:
+    # Daniels' printed tables have 19:57 and 41:21 for VDOT 50.
+    assert report._vdot_race_context(50.0) == "worth 5k 19:56 · 10k 41:20"
+
+
 def test_today_plan_surfaces_guidance_without_a_plan() -> None:
     conn = store.connect(":memory:")  # type: ignore[arg-type]
     store.init_db(conn)

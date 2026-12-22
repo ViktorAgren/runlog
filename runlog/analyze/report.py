@@ -443,7 +443,8 @@ _FIGURES: dict[str, tuple[str, str]] = {
     ),
     "vdot": (
         "VDOT",
-        "VO₂max-equivalent race fitness (Daniels-Gilbert), with CI and PI bands.",
+        "What each race and time trial was worth (Daniels-Gilbert), with CI and PI "
+        "bands. Training runs are left out: they show the session, not the limit.",
     ),
     "polarization_index": (
         "Polarization index",
@@ -834,16 +835,16 @@ def _run(
                 [(day, lt2) for day, _lt1, lt2 in lt_series],
             )
         )
-    vdot_points = race.vdot_series(cs_series)
+    vdot_points = [
+        (test.effort.when, round(test.vdot, 1)) for test in race.race_tests(conn, runs)
+    ]
     if vdot_points:
-        trend_series.append(
-            ("VDOT (from critical speed) trend", "training", "/30d", vdot_points)
-        )
+        trend_series.append(("VDOT trend", "training", "/30d", vdot_points))
         produced.append(
             charts.regression_trend_chart(
                 vdot_points,
-                "VDOT (modelled race fitness)",
-                "Rolling critical-speed fits, with 95% CI + prediction bands",
+                "VDOT (race fitness)",
+                "Races and time trials, with 95% CI + prediction bands",
                 "VDOT",
                 "vdot.svg",
                 analytics_dir,
@@ -1120,7 +1121,6 @@ def _run(
         energy_summary,
         marker_deltas,
         vdot_points,
-        cs_series[-1][1] if cs_series else None,
     )
     kpis.append(_limiter_kpi(limiter_card))
     model = ReportModel(
@@ -1353,21 +1353,13 @@ def _efficiency_tone(per_30_days: float, test: stats.TrendTest | None) -> str:
     return "good" if per_30_days >= 0 else "warn"
 
 
-def _vdot_race_context(model: cs.CsModel | None) -> str:
-    """5k/10k times from the same CS model the VDOT is derived from.
-
-    The headline VDOT is ``vdot(5k from critical speed)``, so the predicted
-    times must come from that model too; mixing in a Riegel estimate would print
-    a VDOT and times that describe different fitness.
-    """
-    if model is None:
-        return "Daniels VDOT from critical speed"
-    parts = [
-        f"{label} {forecast.format_race_time(secs)}"
-        for label, dist in (("5k", 5000.0), ("10k", 10000.0))
-        if (secs := model.predict_seconds(dist)) is not None
-    ]
-    return " · ".join(parts) or "Daniels VDOT from critical speed"
+def _vdot_race_context(vdot: float) -> str:
+    """The 5k and 10k times the headline VDOT stands for."""
+    times = " · ".join(
+        f"{label} {forecast.format_race_time(race.equivalent_seconds(vdot, metres))}"
+        for label, metres in (("5k", 5000.0), ("10k", 10000.0))
+    )
+    return f"worth {times}"
 
 
 def _limiter_kpi(card: limiters.LimiterCard) -> Kpi:
@@ -1401,7 +1393,6 @@ def _build_kpis(
     energy_summary: energy.EnergySummary | None = None,
     marker_deltas: dict[str, float | None] | None = None,
     vdot_points: Sequence[tuple[date, float]] = (),
-    vdot_model: cs.CsModel | None = None,
 ) -> list[Kpi]:
     deltas = marker_deltas or {}
     kpis = [
@@ -1453,7 +1444,7 @@ def _build_kpis(
                 "Race fitness",
                 f"{latest_vdot:.1f}",
                 "VDOT",
-                _vdot_race_context(vdot_model),
+                _vdot_race_context(latest_vdot),
                 delta=v_text,
                 delta_dir=v_dir,
             )

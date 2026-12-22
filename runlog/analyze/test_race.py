@@ -74,34 +74,6 @@ def test_race_tests_scores_each_run_by_its_best_effort(tmp_path: Path) -> None:
     ]
 
 
-def test_vdot_series_tracks_each_window() -> None:
-    models = [
-        (
-            date(2026, 6, 1),
-            cs.fit_cs(
-                [
-                    cs.CsPoint(1000.0, 200.0),
-                    cs.CsPoint(2000.0, 450.0),
-                    cs.CsPoint(5000.0, 1200.0),
-                ]
-            ),
-        ),
-        (
-            date(2026, 7, 1),
-            cs.fit_cs(
-                [
-                    cs.CsPoint(1000.0, 190.0),
-                    cs.CsPoint(2000.0, 430.0),
-                    cs.CsPoint(5000.0, 1150.0),
-                ]
-            ),
-        ),
-    ]
-    series = race.vdot_series([(day, m) for day, m in models if m is not None])
-    assert [day for day, _ in series] == [date(2026, 6, 1), date(2026, 7, 1)]
-    assert series[1][1] > series[0][1]  # the faster window scores higher
-
-
 def test_fatigue_exponent_recovers_power_law() -> None:
     # time = a * distance^1.1 -> exponent 1.1.
     efforts = [(d, 0.5 * d**1.1) for d in (1000.0, 3000.0, 5000.0, 10000.0)]

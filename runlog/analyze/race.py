@@ -25,7 +25,6 @@ from runlog.analyze import analytics
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Sequence
-    from datetime import date
 
     from runlog.analyze.analytics import EffortRecord
     from runlog.analyze.cs import CsModel
@@ -204,18 +203,3 @@ def race_tests(conn: sqlite3.Connection, runs: Sequence[Run]) -> list[RaceTest]:
         if scored:
             bests.append(max(scored, key=lambda test: test.vdot))
     return select_tests(bests)
-
-
-def vdot_series(
-    cs_series: Sequence[tuple[date, CsModel]],
-) -> list[tuple[date, float]]:
-    """VDOT over time, from each window's critical-speed model's predicted 5 km."""
-    series: list[tuple[date, float]] = []
-    for day, model in cs_series:
-        predicted_5k = model.predict_seconds(5000)
-        if predicted_5k is None:
-            continue
-        value = vdot(5000, predicted_5k)
-        if value is not None:
-            series.append((day, round(value, 1)))
-    return series
