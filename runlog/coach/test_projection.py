@@ -210,6 +210,19 @@ def test_project_none_without_recent_training() -> None:
     assert projection.project(_schedule(), _past(), date(2026, 4, 1)) is None
 
 
+def test_session_loads_cover_every_dated_session_also_the_ones_that_are_over() -> None:
+    over = "| Jun 5 | Fri | Easy | 6:00–6:40/km | ≤150 | 30 min |"
+    plan = _PLAN.replace("| Jun 8 | Mon | Rest | — | — | Full rest |", over)
+    assert projection.session_loads(_schedule(plan), projected(plan)) == {
+        date(2026, 6, 5): 30.0,
+        date(2026, 6, 9): 120.0,
+        date(2026, 6, 10): 40.0,
+        date(2026, 6, 11): 40.0,
+        date(2026, 6, 14): 150.0,
+        date(2026, 6, 23): 40.0,
+    }
+
+
 def test_training_days_tells_workouts_and_long_runs_apart() -> None:
     conn = store.connect(":memory:")  # type: ignore[arg-type]
     store.init_db(conn)
