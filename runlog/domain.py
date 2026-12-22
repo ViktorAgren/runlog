@@ -8,7 +8,7 @@ database, so the storage layer never sees source-specific shapes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, NewType
 
 # Internal auto-increment primary key assigned by SQLite.
@@ -132,3 +132,12 @@ class RawFile:
     source_id: SourceId
     fetched_at: datetime
     sha256: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RaceGoal:
+    """A race the athlete is training for."""
+
+    day: date
+    distance_m: float
+    target_s: float | None  # None when the plan names no goal time

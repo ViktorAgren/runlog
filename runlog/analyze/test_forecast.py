@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+import sqlite3
+from datetime import UTC, date, datetime
 
 import pytest
 
 from runlog.analyze import forecast, metrics
+from runlog.analyze.analytics import EffortRecord
 from runlog.db import store
-from runlog.domain import Activity, ActivityRecord, SourceId, StreamPoint
+from runlog.domain import (
+    Activity,
+    ActivityRecord,
+    RaceGoal,
+    SourceId,
+    StreamPoint,
+)
+
+_GOAL = RaceGoal(day=date(2026, 8, 30), distance_m=10000.0, target_s=2400.0)
 
 
 @pytest.mark.parametrize(
@@ -19,70 +29,61 @@ def test_format_race_time(seconds: float, expected: str) -> None:
     assert forecast.format_race_time(seconds) == expected
 
 
-def test_weekly_minima_keeps_fastest_per_week() -> None:
-    # Two runs in the week of Mon Jun 1, one in the week of Mon Jun 8.
-    points = [
-        (date(2026, 6, 2), 820.0),
-        (date(2026, 6, 4), 800.0),  # faster same week
-        (date(2026, 6, 9), 810.0),
+@pytest.fixture
+def conn() -> sqlite3.Connection:
+    connection = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(connection)
+    return connection
+
+
+def _add_even_run(
+    conn: sqlite3.Connection, day: date, distance_m: float, seconds: int
+) -> None:
+    speed = distance_m / seconds
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId(day.isoformat()),
+                sport_type="Run",
+                start_time_utc=datetime(day.year, day.month, day.day, 7, tzinfo=UTC),
+                distance_m=distance_m,
+                moving_s=seconds,
+                avg_pace_s_per_km=1000 / speed,
+            ),
+            stream=tuple(
+                StreamPoint(offset_s=i, distance_m=speed * i, velocity_mps=speed)
+                for i in range(seconds + 1)
+            ),
+        ),
+    )
+
+
+def test_race_forecast_scales_the_best_recent_effort(
+    conn: sqlite3.Connection,
+) -> None:
+    _add_even_run(conn, date(2026, 1, 10), 5000.0, 1100)  # outside the window
+    _add_even_run(conn, date(2026, 5, 20), 5000.0, 1250)
+    _add_even_run(conn, date(2026, 5, 27), 10000.0, 3200)  # an easy 10 km
+    runs = metrics.canonical_run_activities(conn)
+
+    result = forecast.race_forecast(conn, runs, _GOAL, date(2026, 6, 2))
+
+    assert result is not None
+    assert (result.goal, result.basis) == (
+        _GOAL,
+        EffortRecord("5k", 5000.0, 1250.0, date(2026, 5, 20)),
+    )
+    # Equal VDOT gives 2591.7 s and Riegel 2606.2 s; the median lies between.
+    assert [round(s) for s in (result.low_s, result.predicted_s, result.high_s)] == [
+        2592,
+        2599,
+        2606,
     ]
-    assert forecast._weekly_minima(points) == [
-        (date(2026, 6, 1), 800.0),
-        (date(2026, 6, 8), 810.0),
-    ]
 
 
-def _series(start: date, values: list[float]) -> list[tuple[date, float]]:
-    return [(start + timedelta(weeks=i), v) for i, v in enumerate(values)]
-
-
-def test_trend_projection_is_ordered_and_floored() -> None:
-    # Eight improving weeks (800 -> 760); race four weeks past the last sample.
-    series = _series(date(2026, 5, 4), [800, 795, 790, 785, 780, 775, 770, 760])
-    today = date(2026, 6, 22)  # the last sample week
-    race_day = date(2026, 7, 20)
-    result = forecast._forecast_from_series(series, race_day, 3000.0, today)
-
-    assert result is not None
-    assert result.method == "trend"
-    assert result.n_weeks == 8
-    floor = 0.95 * 760.0
-    assert result.predicted_s >= floor
-    assert result.predicted_s <= result.current_best_s  # still improving
-    assert result.ci_low_s is not None and result.ci_high_s is not None
-    assert result.ci_low_s <= result.ci_high_s
-
-
-def test_fallback_when_too_few_weeks() -> None:
-    series = _series(date(2026, 6, 1), [800, 790, 785])  # 3 weeks < min
-    result = forecast._forecast_from_series(
-        series, date(2026, 7, 20), 3000.0, date(2026, 6, 15)
-    )
-    assert result is not None
-    assert (result.method, result.ci_low_s, result.predicted_s) == (
-        "riegel-current",
-        None,
-        785.0,  # the current best race-equivalent
-    )
-
-
-def test_clamp_floor_on_steep_slope() -> None:
-    # Six weeks dropping steeply (with a little wiggle so the fit isn't perfectly
-    # collinear), race far in the future -> raw projection would go well below
-    # the floor and must be clamped to 0.95 x current best.
-    values = [900.0, 861.0, 820.0, 781.0, 740.0, 699.0]
-    series = _series(date(2026, 4, 6), values)
-    result = forecast._forecast_from_series(
-        series, date(2026, 12, 1), 3000.0, date(2026, 5, 11)
-    )
-    assert result is not None
-    assert result.method == "trend"
-    assert result.predicted_s == pytest.approx(0.95 * min(values))
-
-
-def test_race_forecast_none_without_stream_efforts() -> None:
-    conn = store.connect(":memory:")  # type: ignore[arg-type]
-    store.init_db(conn)
+def test_race_forecast_none_without_stream_efforts(conn: sqlite3.Connection) -> None:
     store.store_record(
         conn,
         ActivityRecord(
@@ -98,38 +99,23 @@ def test_race_forecast_none_without_stream_efforts() -> None:
         ),
     )
     runs = metrics.canonical_run_activities(conn)
-    assert (
-        forecast.race_forecast(conn, runs, date(2026, 8, 30), 3000.0, date(2026, 6, 2))
-        is None
-    )
+    assert forecast.race_forecast(conn, runs, _GOAL, date(2026, 6, 2)) is None
 
 
-def test_race_equivalent_series_riegels_and_buckets() -> None:
-    conn = store.connect(":memory:")  # type: ignore[arg-type]
-    store.init_db(conn)
-    # One 1 km run at 4 m/s -> best 1k = 250 s; Riegel to 3 km = 250*3^1.06.
-    speed = 4.0
-    stream = tuple(
-        StreamPoint(offset_s=i, distance_m=speed * i, velocity_mps=speed)
-        for i in range(251)
+@pytest.mark.parametrize(
+    ("target_s", "ending"), [(2400.0, " · goal 40:00"), (None, "")]
+)
+def test_describe_names_the_effort_and_the_goal(
+    target_s: float | None, ending: str
+) -> None:
+    result = forecast.RaceForecast(
+        goal=RaceGoal(day=date(2026, 12, 6), distance_m=10000.0, target_s=target_s),
+        predicted_s=2576.0,
+        low_s=2560.0,
+        high_s=2600.0,
+        basis=EffortRecord("5k", 5000.0, 1242.0, date(2026, 11, 14)),
     )
-    store.store_record(
-        conn,
-        ActivityRecord(
-            activity=Activity(
-                source="strava",
-                source_id=SourceId("k1"),
-                sport_type="Run",
-                start_time_utc=datetime(2026, 6, 2, 7, tzinfo=UTC),
-                distance_m=1000.0,
-                moving_s=250,
-                avg_pace_s_per_km=250.0,
-            ),
-            stream=stream,
-        ),
+    assert forecast.describe(result, date(2026, 11, 22)) == (
+        "10 km on 2026-12-06 (14 d): 42:56 if raced today "
+        f"(42:40-43:20, from 5k 20:42 on 14 Nov){ending}"
     )
-    runs = metrics.canonical_run_activities(conn)
-    series = forecast.race_equivalent_series(conn, runs, 3000.0, date(2026, 6, 8))
-    assert len(series) == 1
-    assert series[0][0] == date(2026, 6, 1)
-    assert series[0][1] == pytest.approx(250.0 * 3.0**1.06)

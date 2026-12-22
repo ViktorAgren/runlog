@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from runlog.analyze.forecast import format_race_time
+from runlog.analyze import forecast
 
 if TYPE_CHECKING:
     from runlog.coach.daily import LastCard, TodayCard
@@ -80,23 +80,7 @@ def render_today(card: TodayCard) -> str:
     )
 
     if card.forecast is not None:
-        f = card.forecast
-        km = f.distance_m / 1000
-        days = (f.race_day - card.day).days
-        if f.ci_low_s is not None and f.ci_high_s is not None:
-            band = (
-                f" (95% CI {format_race_time(f.ci_low_s)}-"
-                f"{format_race_time(f.ci_high_s)}, {f.method} n={f.n_weeks})"
-            )
-        else:
-            band = f" ({f.method})"
-        lines.append(
-            _row(
-                "Race",
-                f"{km:.0f} km · {f.race_day} ({days} d) · "
-                f"{format_race_time(f.predicted_s)}{band}",
-            )
-        )
+        lines.append(_row("Race", forecast.describe(card.forecast, card.day)))
 
     if card.fresh_records:
         recs = " · ".join(

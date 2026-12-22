@@ -272,5 +272,5 @@ def test_build_today_forecast_and_health(conn: sqlite3.Connection) -> None:
 
     card = daily.build_today(conn, sched, date(2026, 7, 21), hr_max=193.0)
     assert card.forecast is not None
-    assert card.forecast.distance_m == 3000.0
+    assert card.forecast.goal == sched.race_goal
     assert card.tsb is not None

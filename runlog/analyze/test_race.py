@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from runlog.analyze import cs, race
 
 
@@ -55,15 +57,81 @@ def test_fatigue_exponent_recovers_power_law() -> None:
     assert exponent is not None and round(exponent, 3) == 1.1
 
 
-def test_fatigue_exponent_none_single_distance() -> None:
-    assert race.fatigue_exponent([(5000.0, 1200.0)]) is None
+@pytest.mark.parametrize(
+    "efforts", [[(5000.0, 1200.0)], [(3000.0, 685.0), (5000.0, 1200.0)]]
+)
+def test_fatigue_exponent_none_without_a_doubling_of_distance(
+    efforts: list[tuple[float, float]],
+) -> None:
+    assert race.fatigue_exponent(efforts) is None
 
 
-def test_predict_ensemble_combines_models() -> None:
-    efforts = [(1000.0, 200.0), (2000.0, 450.0), (5000.0, 1200.0)]
-    model = cs.fit_cs([cs.CsPoint(distance_m=d, seconds=t) for d, t in efforts])
-    prediction = race.predict(efforts, 10000.0, model)
+# Two races (VDOT 49.8 and 50.6) and two training efforts (38.2 and 42.5). Expected
+# times come from the published formula, solved separately by grid search.
+_FIVE_K = (5000.0, 1200.0)
+_THREE_K = (3000.0, 685.0)
+_TRAINING_10K = (10000.0, 3120.0)
+_TRAINING_1K = (1000.0, 240.0)
+
+
+@pytest.mark.parametrize("distance_m", [3000.0, 5000.0, 10000.0, 42195.0])
+def test_equivalent_seconds_inverts_vdot(distance_m: float) -> None:
+    seconds = race.equivalent_seconds(50.0, distance_m)
+    value = race.vdot(distance_m, seconds)
+    assert value is not None and round(value, 6) == 50.0
+
+
+def test_near_limit_keeps_only_efforts_close_to_the_best() -> None:
+    efforts = [_TRAINING_1K, _THREE_K, _FIVE_K, _TRAINING_10K]
+    assert race.near_limit(efforts) == [_THREE_K, _FIVE_K]
+
+
+def test_near_limit_drops_a_split_of_a_longer_better_effort() -> None:
+    # The 3 km inside an evenly paced 5 km was not run to its limit.
+    assert race.near_limit([(3000.0, 720.0), _FIVE_K]) == [_FIVE_K]
+
+
+def test_near_limit_ignores_sprints_the_vdot_curve_does_not_cover() -> None:
+    # A 35 s 200 m scores VDOT 56 on a curve drawn for efforts of 3.5 min and up.
+    assert race.near_limit([(200.0, 35.0), _FIVE_K]) == [_FIVE_K]
+
+
+def test_predict_ignores_a_training_run_at_the_target_distance() -> None:
+    prediction = race.predict([_THREE_K, _FIVE_K, _TRAINING_10K], 10000.0)
     assert prediction is not None
-    assert "riegel_generic" in prediction.methods
-    assert "riegel_individual" in prediction.methods
-    assert prediction.low_s <= prediction.seconds <= prediction.high_s
+    assert (
+        prediction.anchor,
+        {name: round(s) for name, s in prediction.methods.items()},
+    ) == (
+        _FIVE_K,
+        {"vdot": 2488, "riegel_generic": 2502},
+    )
+    assert (prediction.low_s, round(prediction.seconds), prediction.high_s) == (
+        prediction.methods["vdot"],
+        2495,
+        prediction.methods["riegel_generic"],
+    )
+
+
+def test_predict_fits_the_athletes_own_exponent_to_race_efforts() -> None:
+    # 2 km in 7:20 to 5 km in 20:00 is k = 1.095; the 10 km training run would have
+    # pulled it to 1.21.
+    prediction = race.predict([(2000.0, 440.0), _FIVE_K, _TRAINING_10K], 10000.0)
+    assert prediction is not None
+    assert round(prediction.methods["riegel_individual"]) == 2563
+
+
+@pytest.mark.parametrize(("distance_m", "used"), [(5000.0, True), (10000.0, False)])
+def test_predict_uses_critical_speed_only_inside_its_fitted_range(
+    distance_m: float, used: bool
+) -> None:
+    model = cs.fit_cs(
+        [cs.CsPoint(1000.0, 210.0), cs.CsPoint(*_THREE_K), cs.CsPoint(*_FIVE_K)]
+    )
+    prediction = race.predict([_THREE_K, _FIVE_K], distance_m, model)
+    assert prediction is not None
+    assert ("critical_speed" in prediction.methods) is used
+
+
+def test_predict_none_without_an_effort_long_enough_to_judge() -> None:
+    assert race.predict([(400.0, 90.0)], 10000.0) is None

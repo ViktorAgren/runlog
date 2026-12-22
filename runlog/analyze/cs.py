@@ -61,6 +61,12 @@ class CsModel:
     d_prime_ci: tuple[float, float] | None = None  # 95% CI on D' (m)
     d_prime_trustworthy: bool = True  # False when efforts don't anchor D'
 
+    def covers(self, distance_m: float) -> bool:
+        """Whether the fit reaches this far."""
+        # The line has no fatigue term: past its longest effort it promises times
+        # nobody runs.
+        return distance_m <= max(point.distance_m for point in self.points)
+
     def predict_seconds(self, distance_m: float) -> float | None:
         """Time to cover ``distance_m`` per the model (None inside the reserve)."""
         if distance_m <= self.d_prime_m or self.cs_mps <= 0:

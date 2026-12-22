@@ -111,6 +111,7 @@ def test_advanced_section_renders_cs_and_readiness() -> None:
     # CS 3k time = (3000 - 200) / 5 = 560 s = 9:20; r=0.3 -> ~9% of variance.
     assert "Critical speed 5.00 m/s  (D' 200 m, r=1.00)" in text
     assert "CS 3k   9:20" in text
+    assert "CS 10k" not in text  # twice the longest effort the line was fitted on
     assert "Readiness      72/100  (2026-06-20, 40-60 normal)" in text
     assert (
         "r=+0.30 [+0.04, +0.52] p=.024, n=52 "
@@ -159,7 +160,6 @@ def test_energy_section_empty_without_estimate() -> None:
 
 
 def test_records_section_with_forecast() -> None:
-    from runlog.analyze.forecast import RaceForecast
     from runlog.analyze.records import RecordEvent
 
     events = [
@@ -169,23 +169,17 @@ def test_records_section_with_forecast() -> None:
             date(2025, 8, 31), "longest_run", "all_time", 17.0, "Longest run 17.0 km"
         ),
     ]
-    fc = RaceForecast(
-        date(2026, 8, 30), 3000.0, 761.0, 742.0, 785.0, "trend", 11, 740.0
-    )
-    text = summary.records_section(events, fc)
+    text = summary.records_section(events, "3 km on 2026-08-30 (44 d): 12:41")
 
     assert "Records & racing" in text
     assert "1k            3:41  (2026-05-10)" in text
     assert "5k            23:12  (2026-07-09)" in text
     assert "Longest run   17.0 km  (2025-08-31)" in text
-    assert (
-        "Race forecast  3 km on 2026-08-30: 12:41  (95% CI 12:22-13:05, trend n=11)"
-        in text
-    )
+    assert "Race forecast  3 km on 2026-08-30 (44 d): 12:41" in text
 
 
 def test_records_section_empty_without_events() -> None:
-    assert summary.records_section([], None) == ""
+    assert summary.records_section([], "") == ""
 
 
 def test_report_run_writes_charts_and_summary(tmp_path: Path) -> None:
@@ -359,25 +353,6 @@ def test_ensemble_race_predictions_are_monotonic_in_distance() -> None:
     runs = metrics.canonical_run_activities(conn)
     preds = {p.label: p.seconds for p in report._ensemble_race_predictions(conn, runs)}
     assert preds["5k"] < preds["10k"] < preds["Half"]
-
-
-def test_race_outlook_formats_distance_day_and_ci() -> None:
-    from runlog.analyze.forecast import RaceForecast
-
-    fc = RaceForecast(
-        race_day=date(2026, 12, 6),
-        distance_m=10000.0,
-        predicted_s=2576.0,  # 42:56
-        ci_low_s=2500.0,  # 41:40
-        ci_high_s=2650.0,  # 44:10
-        method="trend",
-        n_weeks=12,
-        current_best_s=2600.0,
-    )
-    assert report._race_outlook(fc, date(2026, 11, 22)) == (
-        "10 km on 2026-12-06 (14 d): 42:56 (95% CI 41:40–44:10)"
-    )
-    assert report._race_outlook(None, date(2026, 11, 22)) == ""
 
 
 def test_today_plan_surfaces_guidance_without_a_plan() -> None:

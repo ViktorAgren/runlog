@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from datetime import date
 
+from runlog.analyze.analytics import EffortRecord
 from runlog.analyze.forecast import RaceForecast
 from runlog.analyze.readiness import ReadinessDay
 from runlog.analyze.records import RecordEvent
 from runlog.coach import render
 from runlog.coach.daily import Guidance, LastCard, SessionComparison, TodayCard
 from runlog.coach.limiters import LimiterCard, LimiterFinding
+from runlog.domain import RaceGoal
 from runlog.plan.progress import WorkoutDetail
 from runlog.plan.schedule import PlannedSession
 
@@ -71,14 +73,11 @@ def test_render_today_full_card() -> None:
         ),
         guidance=Guidance("REST", ("plan calls for rest",)),
         forecast=RaceForecast(
-            race_day=date(2026, 8, 30),
-            distance_m=3000.0,
+            goal=RaceGoal(day=date(2026, 8, 30), distance_m=3000.0, target_s=720.0),
             predicted_s=761.0,
-            ci_low_s=742.0,
-            ci_high_s=785.0,
-            method="trend",
-            n_weeks=11,
-            current_best_s=740.0,
+            low_s=742.0,
+            high_s=785.0,
+            basis=EffortRecord("5k", 5000.0, 1392.0, date(2026, 7, 9)),
         ),
         load_through=date(2026, 7, 16),
         fresh_records=(),
@@ -95,7 +94,8 @@ def test_render_today_full_card() -> None:
         "Yesterday   TRIMP 84 (78th pctile 90d) · TSB -13.4 · ACWR 1.21",
         "Plan        Rest — Full rest",
         "Guidance    REST — plan calls for rest",
-        "Race        3 km · 2026-08-30 (44 d) · 12:41 (95% CI 12:22-13:05, trend n=11)",
+        "Race        3 km on 2026-08-30 (44 d): 12:41 if raced today "
+        "(12:22-13:05, from 5k 23:12 on 9 Jul) · goal 12:00",
         "PBs         1k 3:41 · 5k 23:12",
     ]
 

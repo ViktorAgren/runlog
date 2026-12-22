@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from runlog.analyze.anomaly import AnomalyReport
     from runlog.analyze.cs import CsModel
     from runlog.analyze.energy import EnergySummary
-    from runlog.analyze.forecast import RaceForecast
     from runlog.analyze.importance import SignificanceTable
     from runlog.analyze.lifestyle import LifestyleSummary
     from runlog.analyze.metrics import (
@@ -251,7 +250,7 @@ def build_summary_text(
             )
 
     if predictions:
-        lines += ["", "Predicted race times (Riegel)", "-" * 40]
+        lines += ["", "Predicted race times", "-" * 40]
         for prediction in predictions:
             lines.append(f"{prediction.label:<9} {_clock(prediction.seconds)}")
 
@@ -277,12 +276,9 @@ _RECORD_LABELS = {
 }
 
 
-def records_section(
-    events: Sequence[RecordEvent], forecast: RaceForecast | None
-) -> str:
+def records_section(events: Sequence[RecordEvent], race_outlook: str) -> str:
     """Standing records, recent PRs, and the race forecast line."""
     from runlog.analyze import records as records_mod
-    from runlog.analyze.forecast import format_race_time
 
     if not events:
         return ""
@@ -297,20 +293,8 @@ def records_section(
                 else f"{event.value:.1f} km"
             )
             lines.append(f"{_RECORD_LABELS[kind]:<13} {value}  ({event.day})")
-    if forecast is not None:
-        km = forecast.distance_m / 1000
-        if forecast.ci_low_s is not None and forecast.ci_high_s is not None:
-            band = (
-                f"  (95% CI {format_race_time(forecast.ci_low_s)}-"
-                f"{format_race_time(forecast.ci_high_s)}, {forecast.method} "
-                f"n={forecast.n_weeks})"
-            )
-        else:
-            band = f"  ({forecast.method})"
-        lines.append(
-            f"\nRace forecast  {km:.0f} km on {forecast.race_day}: "
-            f"{format_race_time(forecast.predicted_s)}{band}"
-        )
+    if race_outlook:
+        lines.append(f"\nRace forecast  {race_outlook}")
     return "\n".join(lines)
 
 
@@ -569,7 +553,7 @@ def advanced_section(
         )
         for label, meters in _CS_PREDICTIONS:
             seconds = cs_model.predict_seconds(meters)
-            if seconds is not None:
+            if seconds is not None and cs_model.covers(meters):
                 lines.append(f"  CS {label:<4} {_clock(seconds)}")
     if readiness_latest is not None:
         lines.append(

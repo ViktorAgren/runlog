@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from runlog.domain import RaceGoal
 from runlog.plan import schedule
 
 _PLAN_SNIPPET = """# 3k Training Plan — Revised 2026-07-16 (mid-block update)
@@ -74,7 +75,28 @@ def test_race_row_and_distance() -> None:
         240.0,
     )
     assert (race.hr_low, race.hr_text) == (None, "max")
-    assert parsed.race_distance_m == 3000.0
+    assert parsed.race_goal == RaceGoal(
+        day=date(2026, 8, 30), distance_m=3000.0, target_s=720.0
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (
+            "| **Aug 30** | **Sun** | **🏁 10k RACE** | **4:00/km (40:00)** | max | go |",
+            RaceGoal(day=date(2026, 8, 30), distance_m=10000.0, target_s=2400.0),
+        ),
+        (
+            "| Aug 30 | Sun | 5k RACE | by feel | max | go |",
+            RaceGoal(day=date(2026, 8, 30), distance_m=5000.0, target_s=None),
+        ),
+        ("| Aug 30 | Sun | Race-pace reps | 4:00/km | max | 5×1 km |", None),
+        ("| Aug 30 | Sun | 10k CHECKPOINT | by feel | max | TT |", None),
+    ],
+)
+def test_race_goal_reads_the_race_row(row: str, expected: RaceGoal | None) -> None:
+    assert _parse(f"# Plan 2026-07-16\n{row}\n").race_goal == expected
 
 
 def test_compound_pace_takes_first_band() -> None:

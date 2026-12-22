@@ -59,7 +59,6 @@ if TYPE_CHECKING:
     from datetime import date
     from pathlib import Path
 
-    from runlog.analyze.forecast import RaceForecast
     from runlog.config import Athlete, Sex
     from runlog.plan.schedule import PlanSchedule
 
@@ -352,8 +351,8 @@ _FIGURES: dict[str, tuple[str, str]] = {
     ),
     "race_predictions": (
         "Predicted race times",
-        "Ensemble projections (Riegel, fitted fatigue exponent, critical speed) "
-        "from current best efforts.",
+        "What your race-quality best efforts are worth at each distance (median of "
+        "equal-VDOT, Riegel and critical-speed estimates).",
     ),
     "records": (
         "Personal records",
@@ -1024,7 +1023,14 @@ def _run(
             "(see .env.example)."
         )
     text += "\n" + summary.physiology_section(intensity, median_drift, pace_intensity)
-    records_text = summary.records_section(record_events, race_forecast)
+    records_text = summary.records_section(
+        record_events,
+        (
+            forecast.describe(race_forecast, datetime.now().date())
+            if race_forecast
+            else ""
+        ),
+    )
     if records_text:
         text += "\n" + records_text
     readiness_latest = readiness_days[-1] if readiness_days else None
@@ -1184,9 +1190,7 @@ def _hr_provenance(
 def _ensemble_race_predictions(
     conn: sqlite3.Connection, runs: Sequence[metrics.Run]
 ) -> list[metrics.RacePrediction]:
-    """Race-time projections from the individualized ensemble (Riegel + the
-    athlete's fitted fatigue exponent + critical speed), over best efforts, rather
-    than a single-effort Riegel scaling."""
+    """Race-time projections from the ensemble over the best race-quality efforts."""
     efforts = [
         (e.distance_m, e.seconds) for e in analytics.best_effort_records(conn, runs)
     ]
@@ -1208,24 +1212,6 @@ def _ensemble_race_predictions(
                 )
             )
     return predictions
-
-
-def _race_outlook(fc: RaceForecast | None, today: date) -> str:
-    """One line: distance, race day, days out, projected time and CI band."""
-    if fc is None:
-        return ""
-    km = fc.distance_m / 1000
-    days = (fc.race_day - today).days
-    band = ""
-    if fc.ci_low_s is not None and fc.ci_high_s is not None:
-        band = (
-            f" (95% CI {forecast.format_race_time(fc.ci_low_s)}"
-            f"–{forecast.format_race_time(fc.ci_high_s)})"
-        )
-    return (
-        f"{km:.0f} km on {fc.race_day} ({days} d): "
-        f"{forecast.format_race_time(fc.predicted_s)}{band}"
-    )
 
 
 def _today_plan(
@@ -1253,7 +1239,7 @@ def _today_plan(
         action=card.guidance.action,
         reason=card.guidance.reasons[0],
         session=session_text,
-        race=_race_outlook(card.forecast, today),
+        race=forecast.describe(card.forecast, today) if card.forecast else "",
     )
 
 
@@ -1636,11 +1622,8 @@ def _race_forecast(
     if active is None:
         return None
     sched = schedule.load_schedule(active)
-    if sched.race is None or sched.race_distance_m is None:
-        return None
-    return forecast.race_forecast(
-        conn, runs, sched.race.day, sched.race_distance_m, date.today()
-    )
+    goal = sched.race_goal
+    return forecast.race_forecast(conn, runs, goal, date.today()) if goal else None
 
 
 def _pace_intensity(

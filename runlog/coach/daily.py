@@ -203,13 +203,7 @@ def build_today(
         planned_rest=session.is_rest if session else False,
     )
 
-    race_forecast = None
-    if schedule is not None and schedule.race is not None:
-        distance_m = schedule.race_distance_m
-        if distance_m is not None:
-            race_forecast = forecast.race_forecast(
-                conn, runs, schedule.race.day, distance_m, today
-            )
+    goal = schedule.race_goal if schedule else None
 
     timeline = records.records_timeline(conn, runs)
     fresh = records.new_records(timeline, today - timedelta(days=_FRESH_RECORD_DAYS))
@@ -224,7 +218,7 @@ def build_today(
         acwr=acwr,
         session=session,
         guidance=guidance,
-        forecast=race_forecast,
+        forecast=forecast.race_forecast(conn, runs, goal, today) if goal else None,
         load_through=pmc[-1].day if pmc else None,
         fresh_records=tuple(fresh),
         standing_records=tuple(

@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING
 
+from runlog.domain import RaceGoal
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -40,7 +42,9 @@ _DAY_CELL = re.compile(r"^([A-Z][a-z]{2})\s+(\d{1,2})$")
 _PACE_BAND = re.compile(r"(\d+):(\d{2})\s*-\s*(\d+):(\d{2})")
 _PACE_SINGLE = re.compile(r"(\d+):(\d{2})\s*/km")
 _HR_BAND = re.compile(r"(\d{2,3})\s*-\s*(\d{2,3})")
-_RACE_DISTANCE = re.compile(r"RACE\s*[—-]\s*([\d.]+)\s*km")
+# Upper case only: "Race-pace reps" is a workout, not a race.
+_RACE = re.compile(r"\bRACE\b")
+_RACE_DISTANCE = re.compile(r"([\d.]+)\s*km?\b")
 _REVISED = re.compile(r"Revised (\d{4}-\d{2}-\d{2})")
 _ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 # A session dated further than this before the plan date belongs to next year.
@@ -51,7 +55,7 @@ _ROLLOVER_DAYS = 180
 class PlannedSession:
     day: date
     weekday: str  # as written, e.g. "Thu"
-    kind: str  # Type cell verbatim, e.g. "Intervals (VO2)"
+    kind: str  # Type cell without markdown emphasis, e.g. "Intervals (VO2)"
     pace_low_s: float | None  # fast bound of the band, s/km
     pace_high_s: float | None  # slow bound; equals low for single targets
     hr_low: int | None
@@ -77,12 +81,17 @@ class PlanSchedule:
         return next((s for s in self.sessions if s.is_race), None)
 
     @property
-    def race_distance_m(self) -> float | None:
+    def race_goal(self) -> RaceGoal | None:
         race = self.race
-        if race is None:
+        distance = _RACE_DISTANCE.search(race.kind) if race else None
+        if race is None or distance is None:
             return None
-        match = _RACE_DISTANCE.search(race.kind)
-        return float(match.group(1)) * 1000 if match else None
+        km = float(distance.group(1))
+        return RaceGoal(
+            day=race.day,
+            distance_m=km * 1000,
+            target_s=race.pace_low_s * km if race.pace_low_s is not None else None,
+        )
 
 
 def find_active_plan(plans_dir: Path) -> Path | None:
@@ -156,7 +165,8 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
     for line in text.splitlines():
         if not line.lstrip().startswith("|"):
             continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        plain = line.replace("**", "").strip()
+        cells = [cell.strip() for cell in plain.strip("|").split("|")]
         if len(cells) < 6:
             continue
         day = _parse_day(cells[0], plan_date)
@@ -177,7 +187,7 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
             hr_text=cells[4],
             description=cells[5],
             is_rest="rest" in kind.lower(),
-            is_race=kind.upper().startswith("RACE"),
+            is_race=_RACE.search(kind) is not None,
         )
     return PlanSchedule(
         path=path,
