@@ -1,7 +1,8 @@
 """Review the training week: every planned session and the run that did it.
 
 Shows the last finished week and the one under way, so a session moved to another
-day is found and one there is still time for is not called missed.
+day is found and one there is still time for is not called missed. Every command takes
+the speeds of the next sessions from here, so they all say the same.
 """
 
 from __future__ import annotations
@@ -10,8 +11,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
-from runlog.analyze import metrics
-from runlog.coach import daily
+from runlog.analyze import metrics, race
+from runlog.coach import daily, paces, progression, rep_sessions
 from runlog.db import queries
 from runlog.plan import adherence, grading
 from runlog.plan.schedule import monday_of
@@ -22,11 +23,16 @@ if TYPE_CHECKING:
     from datetime import date
 
     from runlog.analyze.metrics import Run
+    from runlog.coach.progression import NextSpeed
+    from runlog.coach.rep_sessions import RepSession
     from runlog.plan.grading import SessionGrade
     from runlog.plan.progress import WorkoutDetail
     from runlog.plan.schedule import PlannedSession, PlanSchedule
 
 Status = Literal["DONE", "MOVED", "MISSED", "OPEN"]
+
+# Interval sessions from this long before the plan are still worth comparing with.
+_BEFORE_THE_PLAN = timedelta(weeks=8)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -50,11 +56,22 @@ class WeekReview:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class PlanSoFar:
+    """The whole plan next to the runs, and the speeds that follow from them."""
+
+    through: date  # last day the data covers
+    weeks: tuple[WeekReview, ...]
+    history: tuple[RepSession, ...]  # interval sessions, some from before the plan
+    speeds: tuple[NextSpeed, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class WeeklyCard:
     day: date
     plan: str  # file name, to tell which plan the week is held against
     through: date | None  # last day the data covers; None without any data
     weeks: tuple[WeekReview, ...]
+    speeds: tuple[NextSpeed, ...]
 
 
 def _review_session(
@@ -131,6 +148,31 @@ def data_through(conn: sqlite3.Connection, runs: Sequence[Run]) -> date | None:
     return max(known, default=None)
 
 
+def load_so_far(
+    conn: sqlite3.Connection,
+    schedule: PlanSchedule,
+    runs: Sequence[Run],
+    workouts: Sequence[WorkoutDetail],
+    today: date,
+) -> PlanSoFar | None:
+    """How the plan went up to the last day with data; None without days to compare."""
+    through = data_through(conn, runs)
+    if through is None or not schedule.sessions:
+        return None
+    weeks = review_plan(schedule, workouts, min(today, through))
+    reviews = [review for week in weeks for review in week.sessions]
+    planned = {r.run.activity_id: r.session for r in reviews if r.run is not None}
+    since = schedule.sessions[0].day - _BEFORE_THE_PLAN
+    history = rep_sessions.load(conn, runs, schedule, planned, since)
+    proposal = paces.propose(schedule, race.race_tests(conn, runs), workouts, today)
+    return PlanSoFar(
+        through=through,
+        weeks=weeks,
+        history=history,
+        speeds=progression.next_speeds(reviews, history, proposal, through, today),
+    )
+
+
 def build_weekly(
     conn: sqlite3.Connection,
     schedule: PlanSchedule,
@@ -141,12 +183,14 @@ def build_weekly(
     """The weekly review as of the last day the imported data covers."""
     runs = metrics.canonical_run_activities(conn)
     through = data_through(conn, runs)
-    if through is None:
-        return WeeklyCard(day=today, plan=schedule.path.name, through=None, weeks=())
     workouts = daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest)
+    so_far = load_so_far(conn, schedule, runs, workouts, today)
     return WeeklyCard(
         day=today,
         plan=schedule.path.name,
         through=through,
-        weeks=review_weeks(schedule, workouts, min(today, through)),
+        weeks=(
+            review_weeks(schedule, workouts, min(today, through)) if through else ()
+        ),
+        speeds=so_far.speeds if so_far else (),
     )

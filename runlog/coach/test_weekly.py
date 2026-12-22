@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from runlog.coach import weekly
+from runlog.analyze import metrics
+from runlog.coach import daily, weekly
+from runlog.coach.progression import NextSpeed
 from runlog.coach.weekly import WeekReview
 from runlog.db import store
-from runlog.domain import Activity, ActivityRecord, SourceId
+from runlog.domain import Activity, ActivityRecord, Lap, SourceId, StreamPoint
 from runlog.plan import schedule
 from runlog.plan.grading import SteadyGrade
 from runlog.plan.test_adherence import _PLAN, _easy, _threshold
@@ -119,7 +122,7 @@ def test_build_weekly_grades_up_to_the_last_day_with_data(tmp_path: Path) -> Non
     )
     card = weekly.build_weekly(conn, _plan(), date(2026, 7, 21))
 
-    assert (empty.through, empty.weeks) == (None, ())
+    assert (empty.through, empty.weeks, empty.speeds) == (None, (), ())
     # Jul 20 and 21 are unknown, so that week is not under review yet.
     assert (card.through, [week.monday.day for week in card.weeks]) == (
         date(2026, 7, 19),
@@ -133,3 +136,86 @@ def test_build_weekly_grades_up_to_the_last_day_with_data(tmp_path: Path) -> Non
         hr_verdict="UNDER CAP",
         finish=None,
     )
+
+
+def _threshold_record(day: date) -> ActivityRecord:
+    """Three 8 min reps at 12.5 km/h, with heart rate climbing to 168 in each."""
+    laps = [(900, 2500.0), *[(480, 1666.7), (90, 200.0)] * 3, (600, 1500.0)]
+    beats = [120.0] * 90
+    for _rep in range(3):
+        beats += [150.0] * 24 + [168.0] * 24 + [140.0] * 9
+    return ActivityRecord(
+        activity=Activity(
+            source="strava",
+            source_id=SourceId(day.isoformat()),
+            sport_type="Run",
+            start_time_utc=datetime(day.year, day.month, day.day, 8, tzinfo=UTC),
+            distance_m=sum(metres for _s, metres in laps),
+            moving_s=sum(seconds for seconds, _m in laps),
+        ),
+        laps=tuple(
+            Lap(
+                lap_index=n,
+                elapsed_s=seconds,
+                distance_m=metres,
+                avg_pace_s_per_km=seconds / metres * 1000,
+            )
+            for n, (seconds, metres) in enumerate(laps)
+        ),
+        stream=tuple(
+            StreamPoint(offset_s=n * 10, distance_m=n * 30.0, hr=hr)
+            for n, hr in enumerate(beats)
+        ),
+    )
+
+
+def test_load_so_far_puts_the_runs_next_to_the_plan(tmp_path: Path) -> None:
+    conn = store.connect(tmp_path / "runlog.db")
+    store.init_db(conn)
+    ran = date(2026, 7, 14)
+    for day in (ran - timedelta(weeks=9), ran - timedelta(weeks=2), ran):
+        store.store_record(conn, _threshold_record(day))
+    plan = _plan()
+    later = replace(plan.sessions[1], day=date(2026, 7, 28))
+    plan = replace(plan, sessions=(*plan.sessions, later))
+    runs = metrics.canonical_run_activities(conn)
+    workouts = daily.plan_workouts(conn, plan, runs, 190.0, 50.0)
+
+    so_far = weekly.load_so_far(conn, plan, runs, workouts, date(2026, 7, 19))
+
+    assert so_far is not None
+    assert (
+        so_far.through,
+        so_far.weeks,
+        [(session.day, session.thread) for session in so_far.history],
+        so_far.speeds,
+    ) == (
+        ran,
+        weekly.review_plan(plan, workouts, ran),
+        [(date(2026, 6, 30), "Threshold"), (ran, "Threshold")],
+        (
+            NextSpeed(
+                zone="Threshold",
+                day=date(2026, 7, 28),
+                kmh=12.7,
+                reason="ROOM",
+                proposed=None,
+                ran_on=ran,
+                ran_kmh=12.5,
+                peak_hr=168.0,
+                hr_middle=170,
+                hr_high=175,
+            ),
+        ),
+    )
+    card = weekly.build_weekly(conn, plan, date(2026, 7, 19), 190.0, 50.0)
+    assert card.speeds == so_far.speeds
+
+
+def test_load_so_far_none_without_dated_sessions(tmp_path: Path) -> None:
+    conn = store.connect(tmp_path / "runlog.db")
+    store.init_db(conn)
+    store.store_record(conn, _threshold_record(date(2026, 7, 14)))
+    runs = metrics.canonical_run_activities(conn)
+    undated = replace(_plan(), sessions=())
+    assert weekly.load_so_far(conn, undated, runs, [], date(2026, 7, 19)) is None

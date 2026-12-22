@@ -99,8 +99,9 @@ instead and prints status; add `--report` to regenerate the report.
   `--min-distance KM` drops aborted starts, and `--hr-max BPM` overrides the
   configured max.
 - **`today`** — a morning card: readiness score and its contributors,
-  yesterday's load (TRIMP percentile, TSB, ACWR), today's planned session, an
-  updating race forecast, and a deterministic **go / easy / rest** call.
+  yesterday's load (TRIMP percentile, TSB, ACWR), today's planned session with the
+  belt speed your last one of its kind sets, an updating race forecast, and a
+  deterministic **go / easy / rest** call.
 - **`last`** — analyses the most recent run (km and HR-zone splits, GAP,
   negative split) and grades the part the plan is about — the reps, or the
   steady running and a faster finish — against the planned pace and HR
@@ -111,7 +112,10 @@ instead and prints status; add `--report` to regenerate the report.
   missed or still to do, each graded like `last`, rebuilds the report and the
   plan's page from `analysis_since` in `athlete.toml` and prints whether the goal
   race is on track, new paces after a test, and where the rest of the plan leads.
-  A session run on another day is recognised by its reps or its length.
+  A session run on another day is recognised by its reps or its length. Between tests
+  it also sets the belt speed of the next threshold and VO2 session: 0.2 km/h faster,
+  as far as the plan's pace range goes, when every rep was finished with heart rate in
+  the lower half of its range, and otherwise the same.
 - **`paces`** — after a race or time trial, proposes new threshold and VO2 bands
   with their treadmill speeds. The test suggests them, the last two sessions in each
   zone decide: a faster band waits while one of them didn't go to plan, a slower one

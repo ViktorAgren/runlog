@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, assert_never
 
 from runlog.analyze import forecast
-from runlog.coach import paces
+from runlog.coach import paces, progression
 from runlog.coach import projection as projections
 from runlog.coach import road as roads
 from runlog.plan.grading import RaceGrade, RepGrade, SteadyGrade
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from runlog.coach.daily import LastCard, TodayCard
     from runlog.coach.limiters import LimiterCard
     from runlog.coach.paces import Proposal
+    from runlog.coach.progression import NextSpeed
     from runlog.coach.projection import Projection
     from runlog.coach.road import Road
     from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
@@ -47,7 +48,8 @@ def _clock(seconds: float | None) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
-def render_today(card: TodayCard) -> str:
+def render_today(card: TodayCard, belt: NextSpeed | None = None) -> str:
+    """The morning card, with the belt speed when today's session is due a new one."""
     lines = [f"TODAY — {card.day:%a %Y-%m-%d}"]
 
     if card.readiness is not None:
@@ -87,6 +89,8 @@ def render_today(card: TodayCard) -> str:
         lines.append(_row("Plan", f"{card.session.kind} — {card.session.description}"))
     else:
         lines.append(_row("Plan", "no active plan schedule"))
+    if belt is not None:
+        lines.append(_row("Belt", progression.describe(belt)))
 
     lines.append(
         _row("Guidance", f"{card.guidance.action} — {card.guidance.reasons[0]}")
@@ -278,6 +282,12 @@ def render_weekly(card: WeeklyCard) -> str:
         lines.append(f"{card.plan} has no dated sessions for these weeks.")
     for week in card.weeks:
         lines += ["", *_week_rows(week)]
+    if card.speeds:
+        lines += ["", "NEXT SPEEDS"]
+    lines += [
+        _row(_date(speed.day), f"{speed.zone} · {progression.describe(speed)}")
+        for speed in card.speeds
+    ]
     return "\n".join(lines)
 
 
