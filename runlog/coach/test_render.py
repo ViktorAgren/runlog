@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
+
+import pytest
 
 from runlog.analyze.analytics import EffortRecord
 from runlog.analyze.forecast import RaceForecast
 from runlog.analyze.readiness import ReadinessDay
 from runlog.analyze.records import RecordEvent
 from runlog.coach import render
-from runlog.coach.daily import Guidance, LastCard, SessionComparison, TodayCard
+from runlog.coach.daily import EffortLine, Guidance, LastCard, TodayCard
 from runlog.coach.limiters import LimiterCard, LimiterFinding
 from runlog.domain import RaceGoal
+from runlog.plan.grading import FinishGrade, RepGrade, SessionGrade, SteadyGrade
 from runlog.plan.progress import WorkoutDetail
 from runlog.plan.schedule import PlannedSession
 
@@ -181,34 +185,92 @@ def test_render_today_says_when_the_data_ends() -> None:
     ]
 
 
-def test_render_last_full_card() -> None:
-    from runlog.coach.daily import EffortLine
-
-    card = LastCard(
+def _last_card(session: PlannedSession, grade: SessionGrade | None) -> LastCard:
+    return LastCard(
         detail=_detail(),
         km_splits=(352.0, 310.0, 298.0),
-        comparison=SessionComparison(_session(), "IN BAND", "BELOW BAND"),
+        session=session,
+        grade=grade,
         efforts=(
             EffortLine("1k", 262.0, 221.0, is_pb=False),
             EffortLine("5k", 1498.0, 1498.0, is_pb=True),
         ),
     )
-    text = render.render_last(card)
-    assert text.splitlines() == [
+
+
+def test_render_last_full_card() -> None:
+    grade = RepGrade(
+        planned=3,
+        full=2,
+        paces=(300.0, 301.4),
+        pace_s_per_km=300.7,
+        pace_verdict="IN BAND",
+        peak_hr=181.0,
+        hr_verdict="ABOVE BAND",
+    )
+    assert render.render_last(_last_card(_session(), grade)).splitlines() == [
         "LAST RUN — Thu 2026-07-16 · Quality · 7.10 km · 36:12 · 5:06/km · HR 168/181",
         "Splits      5:52  5:10  4:58",
         "Pacing      GAP 5:02/km · negative split +1.8% · zones E 41 / M 22 / H 37 %",
         "Plan        Tempo (Jul 16): WU + 2x2.5 km @ Threshold",
-        "  pace      4:55-5:09/km → avg 5:06  IN BAND",
-        "  hr        172-179 → avg 168  BELOW BAND",
+        "  reps      2 of 3 · 5:00 5:01",
+        "  pace      4:55-5:09/km → 5:01  IN BAND",
+        "  hr        172-179 → peak 181  ABOVE BAND",
         "Efforts     1k 4:22 (PB 3:41) · 5k 24:58 PB!",
     ]
 
 
-def test_render_last_no_band() -> None:
-    session = PlannedSession(
-        day=date(2026, 7, 16),
-        weekday="Thu",
+_LONG_RUN = replace(
+    _session(),
+    kind="Long",
+    hr_low=None,
+    hr_high=150,
+    pace_text="5:30-6:10/km",
+    hr_text="≤150 (Z2)",
+    description="1:45; last 15 min @ Marathon 4:55-5:10/km",
+)
+_STEADY = SteadyGrade(
+    pace_s_per_km=390.0,
+    pace_verdict="SLOWER",
+    avg_hr=145.0,
+    peak_hr=152.0,
+    hr_verdict="UNDER CAP ON AVERAGE",
+    finish=FinishGrade(
+        seconds=900.0, pace_s_per_km=300.0, pace_verdict="IN BAND", avg_hr=162.0
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("grade", "expected"),
+    [
+        (
+            _STEADY,
+            [
+                "  pace      5:30-6:10/km → 6:30  SLOWER (fine, HR leads)",
+                "  hr        ≤150 (Z2) → avg 145, peak 152  UNDER CAP ON AVERAGE",
+                "  finish    15:00 at 5:00/km, HR 162  IN BAND",
+            ],
+        ),
+        (
+            replace(_STEADY, avg_hr=None, peak_hr=None, hr_verdict=None, finish=None),
+            [
+                "  pace      5:30-6:10/km → 6:30  SLOWER (fine, HR leads)",
+                "  hr        ≤150 (Z2) → not recorded",
+                "  finish    no faster lap at the end",
+            ],
+        ),
+        (None, ["  not graded: the laps don't show the planned session"]),
+    ],
+)
+def test_render_last_long_run(grade: SessionGrade | None, expected: list[str]) -> None:
+    lines = render.render_last(_last_card(_LONG_RUN, grade)).splitlines()
+    assert lines[4:-1] == expected
+
+
+def test_render_last_without_a_band() -> None:
+    session = replace(
+        _session(),
         kind="Easy",
         pace_low_s=None,
         pace_high_s=None,
@@ -217,17 +279,13 @@ def test_render_last_no_band() -> None:
         pace_text="by feel",
         hr_text="—",
         description="easy 6 km",
-        is_rest=False,
-        is_race=False,
     )
-    card = LastCard(
-        detail=_detail(),
-        km_splits=(),
-        comparison=SessionComparison(session, None, None),
-        efforts=(),
-    )
-    text = render.render_last(card)
-    assert "by feel — no band" in text
+    grade = replace(_STEADY, pace_verdict=None, hr_verdict=None, finish=None)
+    lines = render.render_last(_last_card(session, grade)).splitlines()
+    assert lines[4:-1] == [
+        "  pace      by feel → 6:30  no band",
+        "  hr        — → avg 145, peak 152  no band",
+    ]
 
 
 def test_render_limiters_full_card() -> None:

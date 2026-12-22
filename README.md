@@ -93,8 +93,9 @@ link) and prints status; add `--report` to regenerate the report.
   yesterday's load (TRIMP percentile, TSB, ACWR), today's planned session, an
   updating race forecast, and a deterministic **go / easy / rest** call.
 - **`last`** — analyses the most recent run (km and HR-zone splits, GAP,
-  negative split) and grades its pace and HR against the planned bands
-  (`IN BAND` / `FAST OF BAND` / …), flagging new records.
+  negative split) and grades the part the plan is about — the reps, or the
+  steady running and a faster finish — against the planned pace and HR
+  (`IN BAND` / `FASTER` / `OVER CAP` / …), flagging new records.
 - **`limiters`** — a deterministic, no-LLM diagnosis that ranks what caps
   performance across four axes — **engine** (aerobic ceiling: VDOT trend over
   recent races and time trials), **speed** (short efforts against the

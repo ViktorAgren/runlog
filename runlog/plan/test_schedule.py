@@ -129,6 +129,8 @@ def test_pace_cell_grammar(
     [
         ("182–193", (182, 193)),
         ("172-179", (172, 179)),
+        ("≤150 (Z2)", (None, 150)),
+        ("<150", (None, 150)),
         ("max", (None, None)),
         ("by feel", (None, None)),
         ("—", (None, None)),
@@ -178,3 +180,51 @@ def test_find_active_plan_picks_newest_mtime(tmp_path: Path) -> None:
 
 def test_find_active_plan_none_when_empty(tmp_path: Path) -> None:
     assert schedule.find_active_plan(tmp_path) is None
+
+
+def _session(description: str, hr: str = "≤150 (Z2)") -> schedule.PlannedSession:
+    row = f"| Jul 23 | Thu | Session | 5:00/km | {hr} | {description} |"
+    session = _parse(f"# Plan 2026-07-16\n{row}\n").session_on(date(2026, 7, 23))
+    assert session is not None
+    return session
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        (
+            "WU 15 min + 4×[6 min T · 90 s jog] + 6×30 s fast + CD 10 min",
+            schedule.RepSet(count=4, seconds=360),
+        ),
+        ("WU + 8×[90 s @ 4:00/km · 90 s jog]", schedule.RepSet(count=8, seconds=90)),
+        ("WU + 3x[2.5 min hard · 1 min jog]", schedule.RepSet(count=3, seconds=150)),
+        ("60 min + 6×20 s strides", None),
+    ],
+)
+def test_rep_set_reads_the_main_set(
+    description: str, expected: schedule.RepSet | None
+) -> None:
+    assert _session(description).rep_set == expected
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        (
+            "1:45; last 15 min @ Marathon 4:55–5:10/km (11.6–12.2 km/h, Z3)",
+            schedule.Finish(seconds=900, pace_low_s=295.0, pace_high_s=310.0),
+        ),
+        ("1:30 relaxed — no hard finish", None),
+    ],
+)
+def test_finish_reads_the_faster_closing_stretch(
+    description: str, expected: schedule.Finish | None
+) -> None:
+    assert _session(description).finish == expected
+
+
+@pytest.mark.parametrize(
+    ("hr", "capped"), [("≤150 (Z2)", True), ("build 168–178", False), ("max", False)]
+)
+def test_is_hr_capped_only_with_a_ceiling_and_no_floor(hr: str, capped: bool) -> None:
+    assert _session("60 min", hr).is_hr_capped is capped

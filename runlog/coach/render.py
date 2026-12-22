@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 from runlog.analyze import forecast
+from runlog.plan.grading import RepGrade, SteadyGrade
 
 if TYPE_CHECKING:
     from runlog.coach.daily import LastCard, TodayCard
     from runlog.coach.limiters import LimiterCard
+    from runlog.plan.grading import FinishGrade, SessionGrade
+    from runlog.plan.schedule import PlannedSession
 
 _LABEL = 11  # label column width; values begin one space past it
 
@@ -93,6 +96,61 @@ def render_today(card: TodayCard) -> str:
     return "\n".join(lines)
 
 
+def _hr_row(session: PlannedSession, measured: str, verdict: str | None) -> str:
+    result = f"{measured}  {verdict or 'no band'}" if measured else "not recorded"
+    return _row("  hr", f"{session.hr_text} → {result}")
+
+
+def _finish_row(finish: FinishGrade | None) -> str:
+    if finish is None:
+        return _row("  finish", "no faster lap at the end")
+    hr = f", HR {finish.avg_hr:.0f}" if finish.avg_hr is not None else ""
+    return _row(
+        "  finish",
+        f"{_clock(finish.seconds)} at {_pace(finish.pace_s_per_km)}/km{hr}"
+        f"  {finish.pace_verdict or 'no band'}",
+    )
+
+
+def _grade_rows(session: PlannedSession, grade: SessionGrade | None) -> list[str]:
+    match grade:
+        case RepGrade():
+            done = f"{grade.full} of {grade.planned}" if grade.planned else grade.full
+            pace = _pace(grade.pace_s_per_km)
+            peak = f"peak {grade.peak_hr:.0f}" if grade.peak_hr is not None else ""
+            return [
+                _row("  reps", f"{done} · {' '.join(_pace(p) for p in grade.paces)}"),
+                _row(
+                    "  pace",
+                    f"{session.pace_text} → {pace}  {grade.pace_verdict or 'no band'}",
+                ),
+                _hr_row(session, peak, grade.hr_verdict),
+            ]
+        case SteadyGrade():
+            verdict: str = grade.pace_verdict or "no band"
+            if session.is_hr_capped and grade.pace_verdict == "SLOWER":
+                verdict = "SLOWER (fine, HR leads)"
+            heart = [
+                f"{name} {value:.0f}"
+                for name, value in (("avg", grade.avg_hr), ("peak", grade.peak_hr))
+                if value is not None
+            ]
+            rows = [
+                _row(
+                    "  pace",
+                    f"{session.pace_text} → {_pace(grade.pace_s_per_km)}  {verdict}",
+                ),
+                _hr_row(session, ", ".join(heart), grade.hr_verdict),
+            ]
+            if session.finish is not None:
+                rows.append(_finish_row(grade.finish))
+            return rows
+        case None:
+            return ["  not graded: the laps don't show the planned session"]
+        case _:
+            assert_never(grade)
+
+
 def render_last(card: LastCard) -> str:
     d = card.detail
     hr = (
@@ -121,21 +179,14 @@ def render_last(card: LastCard) -> str:
     if pacing:
         lines.append(_row("Pacing", " · ".join(pacing)))
 
-    if card.comparison is not None:
-        session = card.comparison.session
+    if card.session is not None:
+        session = card.session
         lines.append(
             _row(
                 "Plan", f"{session.kind} ({session.day:%b %-d}): {session.description}"
             )
         )
-        avg_pace = _pace(d.avg_pace_s_per_km)
-        pace_verdict = card.comparison.pace_verdict or "by feel — no band"
-        lines.append(
-            _row("  pace", f"{session.pace_text} → avg {avg_pace}  {pace_verdict}")
-        )
-        avg_hr = f"{d.avg_hr:.0f}" if d.avg_hr is not None else "—"
-        hr_verdict = card.comparison.hr_verdict or "by feel — no band"
-        lines.append(_row("  hr", f"{session.hr_text} → avg {avg_hr}  {hr_verdict}"))
+        lines += _grade_rows(session, card.grade)
 
     if card.efforts:
         parts = []

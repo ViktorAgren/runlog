@@ -34,7 +34,7 @@ _EASY_FRACTION = 50.0
 # Rep-set detection: ignore sub-200 m transition laps, and treat every lap
 # within 15% of the fastest lap's pace as a "work" rep (warm-up, jogs and
 # cool-down are all clearly slower, so this isolates the reps).
-_MIN_REP_M = 200.0
+MIN_REP_M = 200.0
 _REP_PACE_TOLERANCE = 1.15
 
 
@@ -212,7 +212,7 @@ def _laps(
 def work_pace_s_per_km(laps: tuple[LapSplit, ...]) -> float | None:
     """Distance-weighted pace of the work laps alone, or None without clear laps.
 
-    Keeps laps of at least ``_MIN_REP_M`` within ``_REP_PACE_TOLERANCE`` of the
+    Keeps laps of at least ``MIN_REP_M`` within ``_REP_PACE_TOLERANCE`` of the
     fastest, so warm-up, cool-down and recovery jogs drop out and a structured
     session's pace reflects the reps, not the whole workout.
     """
@@ -221,7 +221,7 @@ def work_pace_s_per_km(laps: tuple[LapSplit, ...]) -> float | None:
         if (
             lap.pace_s_per_km is not None
             and lap.distance_m is not None
-            and lap.distance_m >= _MIN_REP_M
+            and lap.distance_m >= MIN_REP_M
         ):
             paced.append((lap.distance_m, lap.pace_s_per_km))
     if not paced:
@@ -247,7 +247,7 @@ def _rep_set_stats(
         for lap in laps
         if lap.pace_s_per_km is not None
         and lap.distance_m is not None
-        and lap.distance_m >= _MIN_REP_M
+        and lap.distance_m >= MIN_REP_M
     ]
     if len(reps) < 3:
         return None, None
@@ -296,43 +296,49 @@ def _interval_group(label: str, laps: Sequence[LapSplit]) -> IntervalGroup:
     )
 
 
-def interval_summary(laps: tuple[LapSplit, ...]) -> IntervalSummary | None:
-    """Split a structured session's laps into work reps and the recovery between.
-
-    Work reps are laps of at least ``_MIN_REP_M`` within ``_REP_PACE_TOLERANCE`` of
-    the fastest; recovery is the slower laps sitting between the first and last
-    work rep (warm-up and cool-down are excluded). Returns ``None`` when there is
-    no clear rep set.
-    """
-    candidates = [
-        (i, lap)
+def _work_positions(laps: tuple[LapSplit, ...]) -> list[int]:
+    paced = [
+        (i, lap.pace_s_per_km)
         for i, lap in enumerate(laps)
         if lap.pace_s_per_km is not None
         and lap.distance_m is not None
-        and lap.distance_m >= _MIN_REP_M
+        and lap.distance_m >= MIN_REP_M
     ]
-    if len(candidates) < 3:
-        return None
-    fastest = min(lap.pace_s_per_km for _, lap in candidates if lap.pace_s_per_km)
-    work = [
-        (i, lap)
-        for i, lap in candidates
-        if lap.pace_s_per_km is not None
-        and lap.pace_s_per_km <= fastest * _REP_PACE_TOLERANCE
-    ]
-    if len(work) < 2:
-        return None
-    positions = {i for i, _ in work}
-    first, last = min(positions), max(positions)
-    recovery = [laps[i] for i in range(first, last + 1) if i not in positions]
+    if len(paced) < 3:
+        return []
+    fastest = min(pace for _, pace in paced)
+    work = [i for i, pace in paced if pace <= fastest * _REP_PACE_TOLERANCE]
     # Without recovery laps between the reps this is a steady run auto-split into
     # km laps, not an interval session — the work/recovery contrast is the point.
-    if not recovery:
+    return work if len(work) < work[-1] - work[0] + 1 else []
+
+
+def work_reps(laps: tuple[LapSplit, ...]) -> tuple[LapSplit, ...]:
+    """The work reps of a structured session; empty when there is no clear rep set.
+
+    Work reps are laps of at least ``MIN_REP_M`` within ``_REP_PACE_TOLERANCE`` of
+    the fastest, with slower laps between them.
+    """
+    return tuple(laps[i] for i in _work_positions(laps))
+
+
+def interval_summary(laps: tuple[LapSplit, ...]) -> IntervalSummary | None:
+    """Split a structured session's laps into work reps and the recovery between.
+
+    Recovery is the slower laps sitting between the first and last work rep
+    (warm-up and cool-down are excluded). Returns ``None`` when there is no clear
+    rep set.
+    """
+    positions = _work_positions(laps)
+    if not positions:
         return None
+    between = range(positions[0], positions[-1] + 1)
     hr_drift, pace_cv = _rep_set_stats(laps)
     return IntervalSummary(
-        work=_interval_group("Work", [lap for _, lap in work]),
-        recovery=_interval_group("Recovery", recovery),
+        work=_interval_group("Work", [laps[i] for i in positions]),
+        recovery=_interval_group(
+            "Recovery", [laps[i] for i in between if i not in positions]
+        ),
         hr_drift=hr_drift,
         pace_cv=pace_cv,
     )

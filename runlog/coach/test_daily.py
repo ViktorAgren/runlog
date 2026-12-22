@@ -12,7 +12,7 @@ from runlog.coach import daily
 from runlog.db import store
 from runlog.domain import Activity, ActivityRecord, HealthMetric, SourceId, StreamPoint
 from runlog.plan import schedule
-from runlog.plan.progress import WorkoutDetail
+from runlog.plan.grading import SteadyGrade
 
 
 class TestGuidance:
@@ -72,80 +72,6 @@ class TestGuidance:
         )
         assert result.action == "REST"
         assert any("load spike" in r for r in result.reasons)
-
-
-def _detail(pace: float | None, hr: float | None) -> WorkoutDetail:
-    return WorkoutDetail(
-        day=date(2026, 7, 16),
-        weekday="Thu",
-        kind="Quality",
-        distance_km=7.0,
-        moving_s=2100,
-        avg_pace_s_per_km=pace,
-        avg_hr=hr,
-        max_hr=181.0,
-        easy_pct=41.0,
-        moderate_pct=22.0,
-        hard_pct=37.0,
-        gap_pace_s_per_km=302.0,
-        negative_split_pct=1.8,
-        elevation_gain_m=40.0,
-    )
-
-
-def _session(
-    pace: tuple[float | None, float | None], hr: tuple[int | None, int | None]
-) -> schedule.PlannedSession:
-    return schedule.PlannedSession(
-        day=date(2026, 7, 16),
-        weekday="Thu",
-        kind="Tempo",
-        pace_low_s=pace[0],
-        pace_high_s=pace[1],
-        hr_low=hr[0],
-        hr_high=hr[1],
-        pace_text="4:55-5:09/km",
-        hr_text="172-179",
-        description="tempo",
-        is_rest=False,
-        is_race=False,
-    )
-
-
-class TestCompareSession:
-    @pytest.mark.parametrize(
-        ("pace", "band", "expected"),
-        [
-            (306.0, (295.0, 309.0), "IN BAND"),
-            (290.0, (295.0, 309.0), "FAST OF BAND"),
-            (320.0, (295.0, 309.0), "SLOW OF BAND"),
-            (306.0, (None, None), None),
-        ],
-    )
-    def test_pace_verdict(
-        self, pace: float, band: tuple[float | None, float | None], expected: str | None
-    ) -> None:
-        comparison = daily.compare_session(
-            _detail(pace, 168.0), _session(band, (172, 179))
-        )
-        assert comparison.pace_verdict == expected
-
-    @pytest.mark.parametrize(
-        ("hr", "band", "expected"),
-        [
-            (175.0, (172, 179), "IN BAND"),
-            (185.0, (172, 179), "ABOVE BAND"),
-            (168.0, (172, 179), "BELOW BAND"),
-            (175.0, (None, None), None),
-        ],
-    )
-    def test_hr_verdict(
-        self, hr: float, band: tuple[int | None, int | None], expected: str | None
-    ) -> None:
-        comparison = daily.compare_session(
-            _detail(300.0, hr), _session((295.0, 309.0), band)
-        )
-        assert comparison.hr_verdict == expected
 
 
 @pytest.fixture
@@ -221,8 +147,27 @@ def test_build_last_pairs_run_date_with_plan(conn: sqlite3.Connection) -> None:
 
     card = daily.build_last(conn, sched, date(2026, 7, 20), hr_max=193.0)
     assert card is not None
-    assert card.comparison is not None
-    assert card.comparison.session.day == date(2026, 7, 17)
+    assert card.session is not None
+    assert card.session.day == date(2026, 7, 17)
+
+
+def test_build_last_grades_the_run_against_its_bands(
+    conn: sqlite3.Connection,
+) -> None:
+    _add_run(conn, datetime(2026, 7, 16, 7, tzinfo=UTC), 4.0, 150.0)
+    row = "| Jul 16 | Thu | Easy | 4:00–4:20/km | ≤145 (Z2) | 25 min |"
+    sched = schedule.parse_schedule(row, Path("p.md"), date(2026, 7, 16))
+
+    card = daily.build_last(conn, sched, date(2026, 7, 16), hr_max=193.0)
+    assert card is not None
+    assert card.grade == SteadyGrade(
+        pace_s_per_km=250.0,
+        pace_verdict="IN BAND",
+        avg_hr=150.0,
+        peak_hr=None,
+        hr_verdict="OVER CAP",
+        finish=None,
+    )
 
 
 def _resting_hr(day: date) -> HealthMetric:

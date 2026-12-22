@@ -42,13 +42,36 @@ _DAY_CELL = re.compile(r"^([A-Z][a-z]{2})\s+(\d{1,2})$")
 _PACE_BAND = re.compile(r"(\d+):(\d{2})\s*-\s*(\d+):(\d{2})")
 _PACE_SINGLE = re.compile(r"(\d+):(\d{2})\s*/km")
 _HR_BAND = re.compile(r"(\d{2,3})\s*-\s*(\d{2,3})")
+_HR_CAP = re.compile(r"[≤<]\s*(\d{2,3})")
 # Upper case only: "Race-pace reps" is a workout, not a race.
 _RACE = re.compile(r"\bRACE\b")
 _RACE_DISTANCE = re.compile(r"([\d.]+)\s*km?\b")
+# "4×[6 min T · 90 s jog]": the brackets mark the main set, which keeps short
+# add-ons such as "6×30 s fast" out.
+_REP_SET = re.compile(r"(\d+)\s*[×x]\s*\[\s*([\d.]+)\s*(min|s)\b")
+# "1:45; last 15 min @ Marathon 4:55-5:10/km"
+_FINISH = re.compile(r"\blast\s+(\d+)\s*min\s*@(.*)")
 _REVISED = re.compile(r"Revised (\d{4}-\d{2}-\d{2})")
 _ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 # A session dated further than this before the plan date belongs to next year.
 _ROLLOVER_DAYS = 180
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RepSet:
+    """The main set of an interval session."""
+
+    count: int
+    seconds: float  # planned length of one rep
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Finish:
+    """The faster closing stretch planned for a long run."""
+
+    seconds: float
+    pace_low_s: float | None
+    pace_high_s: float | None
 
 
 @dataclass(frozen=True)
@@ -58,13 +81,38 @@ class PlannedSession:
     kind: str  # Type cell without markdown emphasis, e.g. "Intervals (VO2)"
     pace_low_s: float | None  # fast bound of the band, s/km
     pace_high_s: float | None  # slow bound; equals low for single targets
-    hr_low: int | None
+    hr_low: int | None  # None for a cap ("≤150"), which only sets hr_high
     hr_high: int | None
     pace_text: str  # raw cell, for "by feel" / "—" display
     hr_text: str
     description: str
     is_rest: bool
     is_race: bool
+
+    @property
+    def rep_set(self) -> RepSet | None:
+        match = _REP_SET.search(self.description)
+        if match is None:
+            return None
+        count, length, unit = match.groups()
+        return RepSet(
+            count=int(count), seconds=float(length) * (60 if unit == "min" else 1)
+        )
+
+    @property
+    def finish(self) -> Finish | None:
+        match = _FINISH.search(self.description)
+        if match is None:
+            return None
+        low, high = _parse_pace(match.group(2))
+        return Finish(
+            seconds=int(match.group(1)) * 60, pace_low_s=low, pace_high_s=high
+        )
+
+    @property
+    def is_hr_capped(self) -> bool:
+        """Easy running led by a heart-rate ceiling, so any slower pace is fine."""
+        return self.hr_low is None and self.hr_high is not None
 
 
 @dataclass(frozen=True)
@@ -133,7 +181,8 @@ def _parse_hr(cell: str) -> tuple[int | None, int | None]:
     band = _HR_BAND.search(text)
     if band:
         return int(band.group(1)), int(band.group(2))
-    return None, None
+    cap = _HR_CAP.search(text)
+    return None, int(cap.group(1)) if cap else None
 
 
 def _parse_day(cell: str, anchor: date) -> date | None:

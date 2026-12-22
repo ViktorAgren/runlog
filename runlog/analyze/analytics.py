@@ -364,7 +364,8 @@ def _metres_per_beat(laps: Sequence[LapSplit]) -> float | None:
     return sum(metres for metres, _beats in measured) / beats if beats else None
 
 
-def _measured_whole(laps: tuple[LapSplit, ...]) -> bool:
+def measured_whole(laps: tuple[LapSplit, ...]) -> bool:
+    """Whether a run has no lap structure, so its averages describe all of it."""
     # Laps without a plausible distance carry no pace, so like a run recorded
     # without laps they show no structure to measure apart.
     return len(laps) < 2 or not _paced_laps(laps)
@@ -375,7 +376,7 @@ def steady_ef(run: Run, laps: tuple[LapSplit, ...]) -> float | None:
     whole = _whole_run_ef(run)
     if whole is None:
         return None
-    if _measured_whole(laps):
+    if measured_whole(laps):
         return round(whole, 3)
     stretch = steady_stretch(laps)
     if stretch is None:
@@ -588,7 +589,7 @@ def run_effort_series(
 def _steady_window(
     laps: tuple[LapSplit, ...], min_distance_m: float
 ) -> tuple[float, float] | None:
-    if _measured_whole(laps):
+    if measured_whole(laps):
         return 0.0, math.inf
     stretch = steady_stretch(laps)
     if stretch is None:

@@ -22,7 +22,7 @@ from runlog.analyze import (
     streams,
 )
 from runlog.db import queries
-from runlog.plan import progress
+from runlog.plan import grading, progress
 
 if TYPE_CHECKING:
     import sqlite3
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from runlog.analyze.readiness import ReadinessDay
     from runlog.analyze.records import RecordEvent
     from runlog.config import Sex
+    from runlog.plan.grading import SessionGrade
     from runlog.plan.progress import WorkoutDetail
     from runlog.plan.schedule import PlannedSession, PlanSchedule
 
@@ -66,13 +67,6 @@ class TodayCard:
 
 
 @dataclass(frozen=True)
-class SessionComparison:
-    session: PlannedSession
-    pace_verdict: str | None  # "IN BAND" | "FAST OF BAND" | "SLOW OF BAND"
-    hr_verdict: str | None  # "IN BAND" | "ABOVE BAND" | "BELOW BAND"
-
-
-@dataclass(frozen=True)
 class EffortLine:
     """This run's best effort at a distance, against the standing PB."""
 
@@ -86,7 +80,8 @@ class EffortLine:
 class LastCard:
     detail: WorkoutDetail
     km_splits: tuple[float, ...]
-    comparison: SessionComparison | None
+    session: PlannedSession | None  # what the plan asked for that day
+    grade: SessionGrade | None  # None also when the laps can't show the session
     efforts: tuple[EffortLine, ...]
 
 
@@ -227,41 +222,6 @@ def build_today(
     )
 
 
-def compare_session(
-    detail: WorkoutDetail, session: PlannedSession
-) -> SessionComparison:
-    """Grade a run's average pace and HR against the planned bands."""
-    pace_verdict = None
-    if (
-        session.pace_low_s is not None
-        and session.pace_high_s is not None
-        and detail.avg_pace_s_per_km is not None
-    ):
-        pace = detail.avg_pace_s_per_km
-        if pace < session.pace_low_s:
-            pace_verdict = "FAST OF BAND"
-        elif pace > session.pace_high_s:
-            pace_verdict = "SLOW OF BAND"
-        else:
-            pace_verdict = "IN BAND"
-    hr_verdict = None
-    if (
-        session.hr_low is not None
-        and session.hr_high is not None
-        and detail.avg_hr is not None
-    ):
-        hr = detail.avg_hr
-        if hr > session.hr_high:
-            hr_verdict = "ABOVE BAND"
-        elif hr < session.hr_low:
-            hr_verdict = "BELOW BAND"
-        else:
-            hr_verdict = "IN BAND"
-    return SessionComparison(
-        session=session, pace_verdict=pace_verdict, hr_verdict=hr_verdict
-    )
-
-
 def build_last(
     conn: sqlite3.Connection,
     schedule: PlanSchedule | None,
@@ -281,11 +241,7 @@ def build_last(
         streams.km_split_paces(streams.full_stream(conn, run.activity_id))
     )
 
-    comparison = None
-    if schedule is not None:
-        session = schedule.session_on(run.start.date())
-        if session is not None:
-            comparison = compare_session(detail, session)
+    session = schedule.session_on(run.start.date()) if schedule else None
 
     timeline = records.records_timeline(conn, runs)
     fresh_kinds = {e.kind for e in records.new_records(timeline, run.start.date())}
@@ -312,6 +268,7 @@ def build_last(
     return LastCard(
         detail=detail,
         km_splits=km_splits,
-        comparison=comparison,
+        session=session,
+        grade=grading.grade(session, detail) if session else None,
         efforts=tuple(efforts),
     )
