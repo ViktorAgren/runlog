@@ -15,7 +15,7 @@ from runlog.analyze.activities_view import (
     LapRow,
     ZoneBand,
 )
-from runlog.analyze.plan_page import build_page
+from runlog.analyze.plan_page import Coaching, build_page
 from runlog.analyze.report_model import (
     FigureRef,
     Kpi,
@@ -28,6 +28,7 @@ from runlog.analyze.report_model import (
     TodayPlan,
 )
 from runlog.analyze.test_road_page import build_road
+from runlog.coach.test_checkpoints import _CHECKPOINT, _RACE, _TRIAL, _build
 from runlog.coach.test_projection import LONGER_PLAN, projected
 from runlog.domain import ActivityId
 from runlog.plan.schedule import parse_schedule
@@ -296,6 +297,11 @@ def test_render_catalog_lists_every_run_linking_to_its_page(tmp_path: Path) -> N
     assert checks == (True, True, True, True, True)
 
 
+_NO_COACHING = Coaching(
+    road=None, projection=None, checkpoints=None, speeds=(), history=()
+)
+
+
 def test_render_plan_embeds_the_page_and_its_traces(tmp_path: Path) -> None:
     session = "60 min </script><script>alert(1)</script>"
     schedule = parse_schedule(
@@ -303,7 +309,7 @@ def test_render_plan_embeds_the_page_and_its_traces(tmp_path: Path) -> None:
         Path("p.md"),
         date(2026, 7, 13),
     )
-    page = build_page(schedule, [], date(2026, 7, 13), None, None)
+    page = build_page(schedule, [], date(2026, 7, 13), _NO_COACHING)
 
     path = html_report.render_plan(page, {ActivityId(7): [(0, 10.8, 140)]}, tmp_path)
 
@@ -328,19 +334,32 @@ def test_render_plan_leaves_out_what_there_is_nothing_to_show_for(
         Path("p.md"),
         date(2026, 7, 13),
     )
-    page = build_page(schedule, [], date(2026, 7, 13), None, None)
-    bare = html_report.render_plan(page, {}, tmp_path).read_text(encoding="utf-8")
-    full = html_report.render_plan(
-        build_page(
-            *(schedule, [], date(2026, 7, 13)),
-            *(build_road(), projected(LONGER_PLAN)),
-        ),
-        {},
-        tmp_path,
-    ).read_text(encoding="utf-8")
-    parts = ("The line to 41:00", "What if you train more, or miss a week?")
-    assert [part in bare for part in parts] == [False, False]
-    assert [part in full for part in parts] == [True, True]
+    points = _build(_CHECKPOINT, _TRIAL, _RACE)
+    coaching = Coaching(
+        road=build_road(),
+        projection=projected(LONGER_PLAN),
+        checkpoints=points,
+        speeds=(),
+        history=(),
+    )
+    no_test_left = replace(coaching, checkpoints=replace(points, stakes=None))
+    pages = [
+        html_report.render_plan(
+            build_page(schedule, [], date(2026, 7, 13), each), {}, tmp_path
+        ).read_text(encoding="utf-8")
+        for each in (_NO_COACHING, no_test_left, coaching)
+    ]
+    parts = (
+        "Checkpoints to 41:00",
+        "The line to 41:00",
+        "What if you train more, or miss a week?",
+        "If you run 10 km in",
+    )
+    assert [[part in page for part in parts] for page in pages] == [
+        [False, False, False, False],
+        [True, True, True, False],
+        [True, True, True, True],
+    ]
 
 
 def test_render_index_links_the_three_surfaces(tmp_path: Path) -> None:

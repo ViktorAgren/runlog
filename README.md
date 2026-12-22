@@ -92,9 +92,12 @@ instead and prints status; add `--report` to regenerate the report.
   trial against the line to the target time, a prediction for each test made only
   from the runs before it, heart rate at the same treadmill speeds in between, and
   the plan's load run forward to race day: fitness, form and ACWR week by week.
-  A plan also gets a page of its own, `plan.html`: every session with its treadmill
-  speeds and the run that did it, and what more training or a week lost to illness
-  would do to fitness and form on race morning.
+  A plan also gets a page of its own, `plan.html`: the week at a glance, and for every
+  session what it is for, how to run it, its treadmill speeds and the run that did it
+  next to what was planned. It lists the checkpoints on the way to the goal with the
+  training speeds that go with each, what any result in the next test would change, and
+  what more training or a week lost to illness would do to fitness and form on race
+  morning.
   `--since DATE` limits the window, `--weeks N` the summary length,
   `--min-distance KM` drops aborted starts, and `--hr-max BPM` overrides the
   configured max.

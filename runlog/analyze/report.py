@@ -52,10 +52,10 @@ from runlog.analyze.report_model import (
     TodayPlan,
 )
 from runlog.analyze.series import Scalar, from_trends
+from runlog.coach import checkpoints, limiters, paces, projection, render
 from runlog.coach import daily as coach_daily
-from runlog.coach import limiters, paces, projection, render
 from runlog.coach import road as roads
-from runlog.coach.weekly import data_through, review_plan
+from runlog.coach.weekly import load_so_far
 from runlog.db import queries, store
 from runlog.plan.profile import CHARACTER_DAYS, character_window_start
 
@@ -843,10 +843,23 @@ def _run(
             road_charts.append(charts.plan_ahead_chart(plan_ahead, training_dir))
         produced += road_charts
     plan_view = None
-    through = data_through(conn, runs)
-    if schedule is not None and schedule.sessions and through is not None:
-        reviews = review_plan(schedule, workouts, min(today, through))
-        plan_view = plan_page.build_page(schedule, reviews, through, road, plan_ahead)
+    so_far = load_so_far(conn, schedule, runs, workouts, today) if schedule else None
+    if schedule is not None and so_far is not None:
+        history, speeds = so_far.history, so_far.speeds
+        coaching = plan_page.Coaching(
+            road=road,
+            projection=plan_ahead,
+            checkpoints=(
+                checkpoints.build(schedule, road, history, workouts, speeds)
+                if road
+                else None
+            ),
+            speeds=speeds,
+            history=history,
+        )
+        plan_view = plan_page.build_page(
+            schedule, so_far.weeks, so_far.through, coaching
+        )
 
     # Advanced models: Critical Speed from best efforts, and a daily readiness
     # score from the recovery markers (with its link to performance). Skip-empty
