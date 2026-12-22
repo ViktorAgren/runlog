@@ -83,6 +83,27 @@ def test_rep_reading_none_without_two_comparable_reps(
     assert same_speed.rep_reading(_DAY, laps, stream) is None
 
 
+@pytest.mark.parametrize(
+    "opening",
+    [
+        pytest.param({1000: 168.0, 1400: 168.0}, id="level in both reps"),
+        pytest.param({1400: 168.0}, id="level in one of them"),
+        pytest.param({1000: 161.0, 1400: 161.0}, id="creeping up all session"),
+    ],
+)
+def test_rep_reading_none_when_heart_rate_does_not_climb_in_a_rep(
+    opening: dict[int, float],
+) -> None:
+    laps = _laps((600, 9.0), *([(300, 14.0), (100, 8.0)] * 4))
+
+    def hr(t: int) -> float:
+        rep = 600 + (t - 600) // 400 * 400
+        return opening.get(rep, 150.0) if t < rep + 60 else 168.0
+
+    stream = _stream(2200, lambda _t: 10.0, hr)
+    assert same_speed.rep_reading(_DAY, laps, stream) is None
+
+
 def test_rep_reading_none_without_heart_rate() -> None:
     laps = _laps((600, 9.0), *([(300, 14.0), (100, 8.0)] * 4))
     assert same_speed.rep_reading(_DAY, laps, []) is None
