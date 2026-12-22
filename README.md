@@ -106,9 +106,14 @@ instead and prints status; add `--report` to regenerate the report.
   found in `~/Downloads` (`--downloads DIR` for another folder), then lists every
   planned session of the last finished week and the current one as done, moved,
   missed or still to do, each graded like `last`, rebuilds the report from
-  `analysis_since` in `athlete.toml` and prints whether the goal race is on track
-  and where the rest of the plan leads.
+  `analysis_since` in `athlete.toml` and prints whether the goal race is on track,
+  new paces after a test, and where the rest of the plan leads.
   A session run on another day is recognised by its reps or its length.
+- **`paces`** — after a race or time trial, proposes new threshold and VO2 bands
+  with their treadmill speeds. The test suggests them, the last two sessions in each
+  zone decide: a faster band waits while one of them didn't go to plan, a slower one
+  needs both. `--apply` puts them in the plan's coming sessions and keeps a copy of
+  the plan as it was; without it nothing changes.
 - **`limiters`** — a deterministic, no-LLM diagnosis that ranks what caps
   performance across four axes — **engine** (aerobic ceiling: VDOT trend over
   recent races and time trials), **speed** (short efforts against the
@@ -118,7 +123,7 @@ instead and prints status; add `--report` to regenerate the report.
   research-anchored reason and a prescription. A confidence flag gates the read
   on data sufficiency.
 
-None of these need an API; `today`, `last` and `weekly` take `--plan PATH`
+None of these need an API; all but `report` and `limiters` take `--plan PATH`
 (default: newest in `data/plans/`).
 
 ### Planning

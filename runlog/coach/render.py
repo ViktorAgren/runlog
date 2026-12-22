@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, assert_never
 
 from runlog.analyze import forecast
+from runlog.coach import paces
 from runlog.coach import projection as projections
 from runlog.coach import road as roads
 from runlog.plan.grading import RaceGrade, RepGrade, SteadyGrade
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 
     from runlog.coach.daily import LastCard, TodayCard
     from runlog.coach.limiters import LimiterCard
+    from runlog.coach.paces import Proposal
     from runlog.coach.projection import Projection
     from runlog.coach.road import Road
     from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
@@ -295,13 +297,26 @@ def render_road(road: Road, hr_max: float) -> str:
     return "\n".join(lines)
 
 
-def render_goal(road: Road, projection: Projection | None, hr_max: float) -> str:
-    """Where the athlete stands on the way to the race, and where the plan leads."""
-    text = render_road(road, hr_max)
-    if projection is None:
-        return text
-    ahead = "\n".join(["THE PLAN AHEAD", *projections.describe(projection)])
-    return f"{text}\n\n{ahead}"
+def render_paces(proposal: Proposal, hr_max: float | None) -> str:
+    title = paces.title(proposal).upper()
+    return "\n".join([title, *paces.describe(proposal, hr_max)])
+
+
+def render_goal(
+    road: Road,
+    proposal: Proposal | None,
+    projection: Projection | None,
+    hr_max: float,
+) -> str:
+    """Where the athlete stands, the paces a test proposes, and where the plan leads."""
+    parts = [render_road(road, hr_max)]
+    if proposal is not None:
+        text, command = render_paces(proposal, hr_max), paces.how_to_apply(proposal)
+        parts.append(f"{text}\n{command}" if command else text)
+    if projection is not None:
+        lines = projections.describe(projection)
+        parts.append("\n".join(["THE PLAN AHEAD", *lines]))
+    return "\n\n".join(parts)
 
 
 def render_limiters(card: LimiterCard) -> str:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,6 +10,7 @@ import pytest
 
 from runlog.cli import main
 from runlog.db import store
+from runlog.domain import Activity, ActivityRecord, SourceId, StreamPoint
 from runlog.ingest.test_apple_ingest import _build_export
 from runlog.ingest.test_strava_ingest import _build_archive
 
@@ -206,6 +207,79 @@ def test_cli_weekly_without_exports_or_plan(
         "",
         "No plan in data/plans to review the week against.",
     ]
+
+
+def _store_time_trial(db_path: Path, day: date) -> None:
+    """An even 5 km in 20:50."""
+    store.store_record(
+        store.connect(db_path),
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("trial"),
+                sport_type="Run",
+                start_time_utc=datetime.combine(day, time(9), UTC),
+                distance_m=5000.0,
+                moving_s=1250,
+            ),
+            stream=tuple(
+                StreamPoint(offset_s=t, distance_m=4.0 * t) for t in range(1251)
+            ),
+        ),
+    )
+
+
+def test_cli_paces_changes_the_plan_only_when_told_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date.today()
+    began, trial, threshold = (today + timedelta(days=n) for n in (-9, -2, 3))
+    path = tmp_path / "data" / "plans" / "plan.md"
+    path.parent.mkdir(parents=True)
+    plan = (
+        f"# Plan {began}\n\n"
+        f"| {began:%b %-d} | Mon | Easy | 5:30–6:10/km | ≤150 | 40 min |\n"
+        f"| {trial:%b %-d} | Sat | 5k TIME TRIAL | by feel | max | 5 km · ~45 min |\n"
+        f"| {threshold:%b %-d} | Tue | Threshold | 4:40–4:50/km | ≤175 | 3×[8 min] |\n"
+    )
+    path.write_text(plan)
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "data"))
+    assert main(["db", "init"]) == 0
+    capsys.readouterr()
+
+    before_code = main(["paces"])
+    before = capsys.readouterr().out
+    _store_time_trial(tmp_path / "data" / "runlog.db", trial)
+    shown_code = main(["paces"])
+    shown = capsys.readouterr().out
+    untouched = path.read_text()
+    applied_code = main(["paces", "--apply"])
+    applied = capsys.readouterr().out
+    again_code = main(["paces", "--apply"])
+    again = capsys.readouterr().out
+
+    (backup,) = path.parent.glob("*.bak")
+    assert (before_code, shown_code, applied_code, again_code) == (0, 0, 0, 0)
+    assert before.startswith("No race or time trial since the plan began on ")
+    assert shown.splitlines()[-1] == (
+        f"Put them in the plan from {threshold:%a %-d %b} with: runlog paces --apply"
+    )
+    assert (untouched, backup.read_text()) == (plan, plan)
+    assert applied.splitlines()[-1] == (
+        f"Updated {path}. The version before is {backup.name}."
+    )
+    assert "| Threshold | 4:26–4:39/km | ≤175 |" in path.read_text()
+    assert again.splitlines()[-1] == "Nothing to change in the plan."
+
+
+def test_cli_paces_without_a_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "data"))
+    assert (main(["paces"]), capsys.readouterr().out) == (
+        1,
+        "No plan with dated sessions in data/plans.\n",
+    )
 
 
 def test_cli_today_and_last_on_empty_db(

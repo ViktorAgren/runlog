@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from runlog.analyze.forecast import format_race_time
 from runlog.analyze.report_model import FigureRef, RoadPage, Section, Table
+from runlog.coach import paces
 from runlog.coach import projection as projections
 from runlog.coach import road as roads
 
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from runlog.analyze.analytics import EffortRecord
     from runlog.analyze.forecast import RaceForecast
     from runlog.analyze.report_model import Tone
+    from runlog.coach.paces import Proposal, ZonePaces
     from runlog.coach.projection import ProjectedWeek, Projection
     from runlog.coach.road import Line, PastTest, Road, Standing
     from runlog.coach.same_speed import SameSpeed
@@ -109,6 +111,27 @@ def _speed_row(group: SameSpeed) -> tuple[str, ...]:
     )
 
 
+def _zone_row(z: ZonePaces) -> tuple[str, ...]:
+    now, worth = (f"{'–'.join(band.paces)}/km" for band in (z.now, z.worth))
+    if z.move == "STAYS":
+        return (z.zone, now, worth, "stays", _NONE)
+    new = z.proposed
+    return (z.zone, now, worth, f"{'–'.join(new.paces)}/km", f"{new.belt} km/h")
+
+
+def _new_paces(proposal: Proposal, hr_max: float) -> Section:
+    lines = [*paces.describe(proposal, hr_max), paces.how_to_apply(proposal)]
+    return Section(
+        paces.title(proposal),
+        "\n".join(line for line in lines if line is not None),
+        [],
+        Table(
+            header=("Zone", "In the plan", "The test is worth", "Proposed", "Belt"),
+            rows=tuple(_zone_row(zone) for zone in proposal.zones),
+        ),
+    )
+
+
 def _between_tests(road: Road, path: str) -> Section:
     return Section(
         "Between tests",
@@ -181,6 +204,7 @@ def _plan_ahead(projection: Projection, path: str) -> Section:
 
 def build_page(
     road: Road,
+    proposal: Proposal | None,
     projection: Projection | None,
     hr_max: float,
     figures: Mapping[str, str],
@@ -205,6 +229,8 @@ def build_page(
             _tests_table(road, hr_max),
         )
     ]
+    if proposal is not None:
+        sections.append(_new_paces(proposal, hr_max))
     if road.same_speed:
         sections.append(_between_tests(road, figures["same_speed"]))
     if projection is not None:

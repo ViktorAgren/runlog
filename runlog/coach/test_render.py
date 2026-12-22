@@ -15,6 +15,7 @@ from runlog.analyze.test_road_page import FALLING, build_road
 from runlog.coach import render
 from runlog.coach.daily import EffortLine, Guidance, LastCard, TodayCard
 from runlog.coach.limiters import LimiterCard, LimiterFinding
+from runlog.coach.test_paces import proposed
 from runlog.coach.test_projection import LONGER_PLAN, projected
 from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
 from runlog.domain import RaceGoal
@@ -322,10 +323,31 @@ def test_render_road_answers_whether_the_goal_is_on_track() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("vdot", "last_line"),
+    [
+        (47.0, "Put them in the plan from Tue 21 Jul with: runlog paces --apply"),
+        (
+            45.0,  # nothing would move
+            "Heart-rate bands stay: they are built on a maximum of 190, and this test "
+            "peaked at 188.",
+        ),
+    ],
+)
+def test_render_goal_proposes_paces_after_a_test(vdot: float, last_line: str) -> None:
+    road = build_road()
+    text = render.render_goal(road, proposed(vdot), None, 190.0)
+    lines = text.removeprefix(render.render_road(road, 190.0)).splitlines()
+    assert (lines[:3], lines[-1]) == (
+        ["", "", "YOUR PACES AFTER THE 5K ON 18 JUL"],
+        last_line,
+    )
+
+
 def test_render_goal_ends_with_where_the_plan_leads() -> None:
     road = build_road()
-    alone = render.render_goal(road, None, 190.0)
-    with_plan = render.render_goal(road, projected(LONGER_PLAN), 190.0)
+    alone = render.render_goal(road, None, None, 190.0)
+    with_plan = render.render_goal(road, None, projected(LONGER_PLAN), 190.0)
     assert (alone, with_plan.splitlines()[-4:]) == (
         render.render_road(road, 190.0),
         [

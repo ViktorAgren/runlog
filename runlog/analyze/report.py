@@ -51,7 +51,8 @@ from runlog.analyze.report_model import (
     TodayPlan,
 )
 from runlog.analyze.series import Scalar, from_trends
-from runlog.coach import limiters, projection, render
+from runlog.coach import daily as coach_daily
+from runlog.coach import limiters, paces, projection, render
 from runlog.coach import road as roads
 from runlog.db import queries, store
 from runlog.plan.profile import CHARACTER_DAYS, character_window_start
@@ -813,9 +814,16 @@ def _run(
     race_forecast = _race_forecast(conn, runs, db_path)
     today = datetime.now().date()
     road = roads.build_road(conn, schedule, runs, today) if schedule else None
+    proposal = None
     plan_ahead = None
     road_charts: list[Path] = []
     if schedule is not None and road is not None:
+        proposal = paces.propose(
+            schedule,
+            [past.test for past in road.past],
+            coach_daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest),
+            today,
+        )
         road_charts.append(charts.road_chart(road, training_dir))
         if road.same_speed:
             road_charts.append(charts.same_speed_chart(road.same_speed, training_dir))
@@ -1180,6 +1188,7 @@ def _run(
         road=(
             road_page.build_page(
                 road,
+                proposal,
                 plan_ahead,
                 hr_max_value,
                 {
@@ -1207,7 +1216,9 @@ def _run(
         gallery_html=gallery_html,
         catalog_html=catalog_html,
         index_html=index_html,
-        road_text=render.render_goal(road, plan_ahead, hr_max_value) if road else "",
+        road_text=(
+            render.render_goal(road, proposal, plan_ahead, hr_max_value) if road else ""
+        ),
     )
 
 

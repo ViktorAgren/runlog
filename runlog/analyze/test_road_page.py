@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 from runlog.analyze import road_page
@@ -11,6 +12,7 @@ from runlog.analyze.race import RaceTest
 from runlog.analyze.report_model import FigureRef, Table
 from runlog.coach.road import Line, NextTest, PastTest, Road
 from runlog.coach.same_speed import Reading, SameSpeed
+from runlog.coach.test_paces import HELD, proposed
 from runlog.coach.test_projection import LONGER_PLAN, projected
 from runlog.domain import RaceGoal
 
@@ -76,7 +78,7 @@ def build_road(same_speed: tuple[SameSpeed, ...] = ()) -> Road:
 
 def test_build_page_lists_every_test_with_its_prediction_and_the_line() -> None:
     page = road_page.build_page(
-        build_road(), None, 190.0, {"road_to_goal": "t/road.svg"}
+        build_road(), None, None, 190.0, {"road_to_goal": "t/road.svg"}
     )
     tests = page.sections[0]
     assert (page.title, page.standing, page.tone, len(page.sections)) == (
@@ -109,6 +111,7 @@ def test_build_page_compares_heart_rate_between_tests() -> None:
     page = road_page.build_page(
         build_road((FALLING,)),
         None,
+        None,
         190.0,
         {"road_to_goal": "a.svg", "same_speed": "b.svg"},
     )
@@ -138,6 +141,7 @@ def test_build_page_compares_heart_rate_between_tests() -> None:
 def test_build_page_shows_where_the_plan_leads_week_by_week() -> None:
     page = road_page.build_page(
         build_road(),
+        None,
         projected(LONGER_PLAN),
         190.0,
         {"road_to_goal": "a.svg", "plan_ahead": "c.svg"},
@@ -153,4 +157,36 @@ def test_build_page_shows_where_the_plan_leads_week_by_week() -> None:
         ("8 Jun", "4:00 h", "350", "40", "-15", "1.00"),
         ("22 Jun, outlined", "4:00 h", "350", "44", "-13", "1.10"),
         ("27 Jul", "0:40 h", "40", "42", "+17", "1.00"),
+    )
+
+
+def test_build_page_proposes_paces_after_a_test() -> None:
+    # The test speaks for a faster band in both zones, a short VO2 session against one.
+    short = [*HELD[:3], replace(HELD[3], laps=HELD[3].laps[:-4]), HELD[4]]
+    page = road_page.build_page(
+        build_road(), proposed(47.0, short), None, 190.0, {"road_to_goal": "a.svg"}
+    )
+    section = page.sections[1]
+    assert (
+        section.title,
+        [line.split(":")[0] for line in section.narrative.splitlines()],
+        section.figures,
+        section.table,
+    ) == (
+        "Your paces after the 5k on 18 Jul",
+        [
+            *("Threshold", "VO2", "Heart-rate bands stay"),
+            "Put them in the plan from Tue 21 Jul with",
+        ],
+        [],
+        Table(
+            header=("Zone", "In the plan", "The test is worth", "Proposed", "Belt"),
+            rows=(
+                (
+                    *("Threshold", "4:40–4:50/km", "4:28–4:41/km", "4:28–4:41/km"),
+                    "13.1 km/h",
+                ),
+                ("VO2", "4:10–4:20/km", "4:02–4:12/km", "stays", "-"),
+            ),
+        ),
     )
