@@ -15,8 +15,10 @@ metrics` for canonical runs and adds the heavier models:
 
 from __future__ import annotations
 
+import heapq
 import itertools
 import math
+import statistics
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
@@ -49,6 +51,9 @@ def trimp_coefficients(sex: Sex | None) -> tuple[float, float]:
 
 _CTL_DAYS = 42  # "Fitness" time constant
 _ATL_DAYS = 7  # "Fatigue" time constant
+# A run recorded without HR takes the load rate of this many runs nearest to it
+# in pace, from within one fitness time constant: HR at a given pace drifts.
+_LOAD_NEIGHBOURS = 5
 _ACWR_ACUTE_DAYS = 7
 _ACWR_CHRONIC_DAYS = 28
 _ACWR_MIN_ACTIVE_DAYS = 14  # chronic base must be established before ACWR is valid
@@ -150,13 +155,31 @@ def run_trimp(
     return minutes * reserve * a * math.exp(b * reserve)
 
 
+def _estimated_trimp(run: Run, scored: Sequence[tuple[Run, float]]) -> float | None:
+    if run.avg_pace_s_per_km is None or not run.moving_s:
+        return None
+    rates = [
+        (abs(other.avg_pace_s_per_km - run.avg_pace_s_per_km), score / other.moving_s)
+        for other, score in scored
+        if other.avg_pace_s_per_km is not None
+        and other.moving_s
+        and abs((other.start.date() - run.start.date()).days) <= _CTL_DAYS
+    ]
+    if not rates:
+        return None
+    nearest = heapq.nsmallest(_LOAD_NEIGHBOURS, rates)
+    return statistics.median(rate for _gap, rate in nearest) * run.moving_s
+
+
 def daily_trimp(
     runs: Sequence[Run], hr_max: float, hr_rest: float, sex: Sex | None = None
 ) -> list[tuple[date, float]]:
-    """Total TRIMP per calendar day (only days with a scored run)."""
+    """Total TRIMP per calendar day, estimating runs recorded without HR."""
+    scores = [(run, run_trimp(run, hr_max, hr_rest, sex)) for run in runs]
+    scored = [(run, score) for run, score in scores if score is not None]
     totals: dict[date, float] = {}
-    for run in runs:
-        score = run_trimp(run, hr_max, hr_rest, sex)
+    for run, measured in scores:
+        score = measured if measured is not None else _estimated_trimp(run, scored)
         if score is not None:
             totals[run.start.date()] = totals.get(run.start.date(), 0.0) + score
     return sorted(totals.items())

@@ -127,6 +127,28 @@ def test_acwr_ratio_after_warmup() -> None:
     assert series[-1][1] == 1.0
 
 
+def test_daily_trimp_credits_a_run_without_hr_like_runs_at_its_pace() -> None:
+    start = datetime(2026, 6, 1, 7)
+    easy = [_run(start + timedelta(days=d), avg_hr=130.0) for d in range(5)]
+    hard = [
+        _run(start + timedelta(days=5 + d), avg_hr=175.0, moving_s=1200)
+        for d in range(5)
+    ]
+    unscored = _run(start + timedelta(days=10), avg_hr=None, moving_s=1860)
+    daily = dict(analytics.daily_trimp([*easy, *hard, unscored], 190.0, 50.0))
+    easy_load = analytics.run_trimp(easy[0], 190.0, 50.0)
+    assert easy_load is not None
+    assert round(daily[date(2026, 6, 11)], 6) == round(easy_load * 1860 / 1800, 6)
+
+
+def test_daily_trimp_skips_a_run_without_hr_when_nothing_recent_compares() -> None:
+    old = _run(datetime(2026, 1, 1, 7))
+    unscored = _run(datetime(2026, 6, 1, 7), avg_hr=None)
+    assert [d for d, _ in analytics.daily_trimp([old, unscored], 190.0, 50.0)] == [
+        date(2026, 1, 1)
+    ]
+
+
 def test_best_effort_seconds_sliding_window() -> None:
     # 1 m/s for 100 s covering 100 m: fastest 50 m takes 50 s.
     points = [(t, float(t)) for t in range(0, 101)]
