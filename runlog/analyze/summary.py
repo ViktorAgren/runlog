@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from runlog.analyze import stats
@@ -87,11 +88,13 @@ def abstract(
     return " ".join(parts)
 
 
-def _weekly_trend(weekly: Sequence[WeeklyVolume]) -> str:
-    """Direction of the 4-week rolling volume (robust to a partial current week)."""
-    if len(weekly) < 6 or weekly[-5].rolling_km <= 0:
+def _weekly_trend(weekly: Sequence[WeeklyVolume], last_run: date) -> str:
+    """Direction of the 4-week rolling volume, up to the last finished week."""
+    # A week still being run would always read as a drop.
+    done = [w for w in weekly if w.week_start + timedelta(days=6) <= last_run]
+    if len(done) < 6 or done[-5].rolling_km <= 0:
         return ""
-    pct = (weekly[-1].rolling_km - weekly[-5].rolling_km) / weekly[-5].rolling_km * 100
+    pct = (done[-1].rolling_km - done[-5].rolling_km) / done[-5].rolling_km * 100
     if abs(pct) < 8:
         return "rolling volume steady"
     return f"rolling volume {'up' if pct > 0 else 'down'} {abs(pct):.0f}% over 4 weeks"
@@ -136,7 +139,7 @@ def training_status(
             f"Between {overall.first_run:%d %b %Y} and {overall.last_run:%d %b %Y}, "
             f"{overall.run_count} runs covered {overall.total_km:.0f} km"
         )
-        trend = _weekly_trend(weekly)
+        trend = _weekly_trend(weekly, overall.last_run)
         parts.append(f"{line}; {trend}." if trend else f"{line}.")
     if pmc:
         last = pmc[-1]
@@ -172,7 +175,8 @@ def training_status(
             )
         )
         parts.append(
-            f"Intensity is {intensity.easy_pct:.0f}% easy ({balance} vs ~80/20)."
+            f"Recent intensity is {intensity.easy_pct:.0f}% easy "
+            f"({balance} vs ~80/20)."
         )
     if readiness_latest is not None:
         score = readiness_latest.score

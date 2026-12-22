@@ -52,6 +52,7 @@ from runlog.analyze.report_model import (
 from runlog.analyze.series import Scalar, from_trends
 from runlog.coach import limiters
 from runlog.db import queries, store
+from runlog.plan.profile import CHARACTER_DAYS, character_window_start
 
 if TYPE_CHECKING:
     import sqlite3
@@ -869,6 +870,14 @@ def _run(
     )
     if intensity is not None:
         produced.append(charts.intensity_distribution_chart(intensity, analytics_dir))
+    # The status and its tile describe training now, so they leave older months out.
+    recent_start = character_window_start(datetime.now().date(), CHARACTER_DAYS, since)
+    recent_intensity = physiology.training_intensity_distribution(
+        conn,
+        [run for run in runs if run.start.date() >= recent_start],
+        hr_max_value,
+        hr_rest_value,
+    )
     # Cardiac drift feeds a summary line only; as a per-run scatter it was noise.
     drift = streams.run_stream_series(conn, runs, physiology.cardiac_drift_pct)
     median_drift = statistics.median(v for _, v in drift) if drift else None
@@ -1112,7 +1121,7 @@ def _run(
         pmc,
         acwr,
         ef_trend,
-        intensity,
+        recent_intensity,
         marker_levels,
         cs_model,
         readiness_latest,
@@ -1135,7 +1144,7 @@ def _run(
             overall,
             pmc,
             weekly,
-            intensity,
+            recent_intensity,
             acwr,
             readiness_latest,
             anomalies,
@@ -1470,7 +1479,7 @@ def _build_kpis(
                 "Easy share",
                 f"{intensity.easy_pct:.0f}",
                 "%",
-                f"{intensity.moderate_pct:.0f}% moderate; ~80% easy ideal",
+                f"last {CHARACTER_DAYS // 7} weeks; ~80% easy ideal",
                 tone,
             )
         )

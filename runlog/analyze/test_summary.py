@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 
 from runlog.analyze import summary
 from runlog.analyze.analytics import PmcPoint
@@ -109,6 +110,19 @@ def test_training_status_narrates_volume_form_intensity_acwr_readiness() -> None
         "strongest measured change",
     ):
         assert fragment in text
+
+
+def test_training_status_leaves_the_unfinished_week_out_of_the_trend() -> None:
+    monday = date(2026, 11, 16)
+    weekly = [
+        WeeklyVolume(monday - timedelta(weeks=i), 60.0, 6, rolling_km=60.0)
+        for i in range(6, 0, -1)
+    ]
+    weekly.append(WeeklyVolume(monday, 5.0, 1, rolling_km=46.0))
+    overall = replace(_overall(), last_run=monday)
+
+    text = summary.training_status(overall, [], weekly, None, [], None, None, None)
+    assert text.endswith("162 runs covered 1041 km; rolling volume steady.")
 
 
 def test_training_status_degrades_to_the_period_line() -> None:
