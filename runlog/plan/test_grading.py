@@ -8,6 +8,7 @@ from datetime import date
 import pytest
 
 from runlog.analyze.analytics import EffortRecord
+from runlog.domain import ActivityId
 from runlog.plan import grading
 from runlog.plan.grading import FinishGrade, RaceGrade, RepGrade, SteadyGrade
 from runlog.plan.progress import LapSplit, WorkoutDetail
@@ -45,6 +46,7 @@ def _detail(
     max_hr: float | None = 178.0,
 ) -> WorkoutDetail:
     return WorkoutDetail(
+        activity_id=ActivityId(1),
         day=_DAY,
         weekday="Thu",
         kind="Run",

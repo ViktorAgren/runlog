@@ -96,18 +96,33 @@ def _review_week(
     )
 
 
+def _monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def review_plan(
+    schedule: PlanSchedule, runs: Sequence[WorkoutDetail], today: date
+) -> tuple[WeekReview, ...]:
+    """Every week the plan has sessions in, with those still ahead open."""
+    # A session still ahead is not done by an extra run earlier in the week.
+    due = [session for session in schedule.sessions if session.day <= today]
+    done = adherence.match_runs(due, runs)
+    mondays = sorted({_monday(s.day) for s in schedule.sessions if not s.is_rest})
+    return tuple(
+        _review_week(monday, schedule.sessions, runs, done, today) for monday in mondays
+    )
+
+
 def review_weeks(
     schedule: PlanSchedule, runs: Sequence[WorkoutDetail], today: date
 ) -> tuple[WeekReview, ...]:
     """The last finished week and the one under way, where the plan has sessions."""
-    # A session still ahead is not done by an extra run earlier in the week.
-    due = [session for session in schedule.sessions if session.day <= today]
-    done = adherence.match_runs(due, runs)
-    monday = today - timedelta(days=today.weekday())
-    sunday = monday + timedelta(days=6)
-    mondays = [monday] if today == sunday else [monday - timedelta(days=7), monday]
-    weeks = (_review_week(m, schedule.sessions, runs, done, today) for m in mondays)
-    return tuple(week for week in weeks if week.sessions)
+    first = _monday(today - timedelta(days=6))
+    return tuple(
+        week
+        for week in review_plan(schedule, runs, today)
+        if first <= week.monday <= today
+    )
 
 
 def build_weekly(

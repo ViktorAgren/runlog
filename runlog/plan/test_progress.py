@@ -137,6 +137,16 @@ def _add_run_with_laps(
     )
 
 
+def test_workout_detail_knows_which_activity_it_is(conn: sqlite3.Connection) -> None:
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC))
+    _add_run(conn, datetime(2026, 6, 3, 7, tzinfo=UTC))
+    runs = metrics.canonical_run_activities(conn)
+    assert [workout_detail(conn, run, hr_max=190.0).activity_id for run in runs] == [
+        1,
+        2,
+    ]
+
+
 def test_workout_detail_holds_the_runs_best_efforts(conn: sqlite3.Connection) -> None:
     _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC))
     run = metrics.canonical_run_activities(conn)[0]
