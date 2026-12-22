@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 from runlog.domain import RaceGoal
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
     from pathlib import Path
 
 _MONTHS = {
@@ -66,7 +66,10 @@ _ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 # | ... | ~6:15 → 6:45 (W8 lighter) |", with the hours of its first and last week.
 _BLOCK_DATES = re.compile(r"^([A-Z][a-z]{2} \d{1,2})\s*-\s*([A-Z][a-z]{2} \d{1,2})$")
 _BLOCK_HOURS = re.compile(r"^~\s*(\d+):(\d{2})(?:\s*→\s*(\d+):(\d{2}))?")
+_BLOCK_NUMBER = re.compile(r"^\d+\s*·\s*")
 _LIGHTER_WEEK = 0.8
+# The zone table gives a belt speed next to each band: "12.4-12.9 km/h · set 12.6".
+_BELT_SPEED = re.compile(r"km/h\b.*\bset\s+(\d+(?:\.\d+)?)")
 # Dates run forward through a plan, but may step back this far: to a table revising
 # earlier weeks, or to the start of a plan edited months after it began.
 _STEP_BACK = timedelta(days=150)
@@ -119,7 +122,7 @@ class PlannedSession:
         match = _FINISH.search(self.description)
         if match is None:
             return None
-        low, high = _parse_pace(match.group(2))
+        low, high = parse_pace(match.group(2))
         return Finish(
             seconds=int(match.group(1)) * 60, pace_low_s=low, pace_high_s=high
         )
@@ -158,15 +161,37 @@ class OutlinedWeek:
     minutes: float
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Phase:
+    """A named block of weeks in the plan's overview."""
+
+    monday: date  # of its first week
+    name: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BeltSpeed:
+    """The treadmill speed the zone table sets for a zone."""
+
+    zone: str  # as written, e.g. "Interval (VO2)"
+    kmh: float
+
+
 @dataclass(frozen=True)
 class PlanSchedule:
     path: Path
     plan_date: date
     sessions: tuple[PlannedSession, ...]  # date-sorted
     outline: tuple[OutlinedWeek, ...] = ()
+    phases: tuple[Phase, ...] = ()
+    belt_speeds: tuple[BeltSpeed, ...] = ()
 
     def session_on(self, day: date) -> PlannedSession | None:
         return next((s for s in self.sessions if s.day == day), None)
+
+    def belt_kmh(self, zone: str) -> float | None:
+        """The belt speed of the zone with ``zone`` in its name, in lower case."""
+        return next((b.kmh for b in self.belt_speeds if zone in b.zone.lower()), None)
 
     @property
     def race(self) -> PlannedSession | None:
@@ -203,7 +228,7 @@ def _normalize_dashes(cell: str) -> str:
     return cell.replace("–", "-").replace("—", "-").replace("−", "-")
 
 
-def _parse_pace(cell: str) -> tuple[float | None, float | None]:
+def parse_pace(cell: str) -> tuple[float | None, float | None]:
     """(fast_s, slow_s) per km from a pace cell; (None, None) for no band."""
     text = _normalize_dashes(cell).strip()
     if not text or text == "-" or "by feel" in text.lower():
@@ -308,13 +333,22 @@ def _outlined_weeks(cells: Sequence[str], near: date) -> list[OutlinedWeek]:
     ]
 
 
+def _belt_speeds(rows: Iterable[Sequence[str]]) -> tuple[BeltSpeed, ...]:
+    return tuple(
+        BeltSpeed(zone=cells[0], kmh=float(speed.group(1)))
+        for cells in rows
+        for cell in cells
+        if (speed := _BELT_SPEED.search(cell)) is not None
+    )
+
+
 def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
     """Extract every dated session row; non-matching lines are ignored."""
     plan_date = _plan_date(text, fallback_date)
     by_day: dict[date, PlannedSession] = {}
     for _number, day, cells in _session_rows(text, plan_date):
         kind = cells[2]
-        pace_low, pace_high = _parse_pace(cells[3])
+        pace_low, pace_high = parse_pace(cells[3])
         hr_low, hr_high = _parse_hr(cells[4])
         by_day[day] = PlannedSession(
             day=day,
@@ -331,11 +365,13 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
             is_race=_RACE.search(kind) is not None,
         )
     dated = {day - timedelta(days=day.weekday()) for day in by_day}
-    outline = {
-        week.monday: week
-        for line in text.splitlines()
-        for week in _outlined_weeks(_cells(line), plan_date)
-    }
+    rows = [_cells(line) for line in text.splitlines()]
+    blocks = [
+        (cells[0], weeks)
+        for cells in rows
+        if (weeks := _outlined_weeks(cells, plan_date))
+    ]
+    outline = {week.monday: week for _name, weeks in blocks for week in weeks}
     return PlanSchedule(
         path=path,
         plan_date=plan_date,
@@ -343,4 +379,9 @@ def parse_schedule(text: str, path: Path, fallback_date: date) -> PlanSchedule:
         outline=tuple(
             week for day, week in sorted(outline.items()) if day not in dated
         ),
+        phases=tuple(
+            Phase(monday=weeks[0].monday, name=_BLOCK_NUMBER.sub("", name))
+            for name, weeks in blocks
+        ),
+        belt_speeds=_belt_speeds(rows),
     )

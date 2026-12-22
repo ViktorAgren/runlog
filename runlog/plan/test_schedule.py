@@ -140,7 +140,7 @@ def test_compound_pace_takes_first_band() -> None:
 def test_pace_cell_grammar(
     cell: str, expected: tuple[float | None, float | None]
 ) -> None:
-    assert schedule._parse_pace(cell) == expected
+    assert schedule.parse_pace(cell) == expected
 
 
 @pytest.mark.parametrize(
@@ -323,3 +323,37 @@ def test_outline_gives_the_hours_of_weeks_without_dated_sessions() -> None:
 )
 def test_outline_ignores_rows_without_dates_and_hours(row: str) -> None:
     assert _parse(row).outline == ()
+
+
+def test_phases_are_named_after_the_overview_rows() -> None:
+    parsed = _parse("""# Plan 2026-06-01
+| **1 · Base + Speed** | 1–2 | Wed Jun 3 | easy | ~5:00 |
+| **1 · Base + Speed** | 1–2 | Jun 3 – Jun 14 | easy | ~5:00 |
+| Build | 3–5 | Jun 15 – Jul 5 | hard | ~6:00 → 7:00 (W5 lighter) |
+| Jun 3 | Wed | Easy | 6:00–6:40/km | ≤150 | 60 min |
+""")
+    assert parsed.phases == (
+        schedule.Phase(monday=date(2026, 6, 1), name="Base + Speed"),
+        schedule.Phase(monday=date(2026, 6, 15), name="Build"),
+    )
+
+
+def test_belt_speeds_come_from_the_zone_table() -> None:
+    parsed = _parse("""# Plan 2026-06-01
+| Zone | Pace | Treadmill @1% | HR |
+|---|---|---|---|
+| Easy | 5:30–6:10/km | 9.7–10.9 km/h · **set 10.0** | ≤150 |
+| Interval (VO2) | 4:10–4:20/km | 13.8–14.4 km/h · **set 14** | 175–185 |
+| **Goal pace** | **4:06/km** | **14.6 km/h** | max |
+
+**Set** = the belt speed.
+""")
+    assert parsed.belt_speeds == (
+        schedule.BeltSpeed(zone="Easy", kmh=10.0),
+        schedule.BeltSpeed(zone="Interval (VO2)", kmh=14.0),
+    )
+    assert [parsed.belt_kmh(zone) for zone in ("easy", "vo2", "threshold")] == [
+        10.0,
+        14.0,
+        None,
+    ]
