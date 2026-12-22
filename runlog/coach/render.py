@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, assert_never
 
 from runlog.analyze import forecast
-from runlog.plan.grading import RepGrade, SteadyGrade
+from runlog.plan.grading import RaceGrade, RepGrade, SteadyGrade
 
 if TYPE_CHECKING:
     from datetime import date
@@ -149,6 +149,13 @@ def _grade_rows(session: PlannedSession, grade: SessionGrade | None) -> list[str
             if session.finish is not None:
                 rows.append(_finish_row(grade.finish))
             return rows
+        case RaceGrade():
+            km = grade.distance_m / 1000
+            hr = f" · HR {grade.avg_hr:.0f}" if grade.avg_hr is not None else ""
+            pace = _pace(grade.seconds / km)
+            return [
+                _row("  result", f"{km:g}k in {_clock(grade.seconds)} · {pace}/km{hr}")
+            ]
         case None:
             return ["  not graded: the laps don't show the planned session"]
         case _:

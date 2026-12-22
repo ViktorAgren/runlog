@@ -24,7 +24,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from runlog.analyze import metrics, streams
-from runlog.db import queries
+from runlog.db import quality, queries
 
 if TYPE_CHECKING:
     import sqlite3
@@ -468,26 +468,38 @@ def _jumped_distance(points: Sequence[tuple[int, float]]) -> list[float]:
     return jumped
 
 
-def best_effort_seconds(
+def _fastest_stretch(
     points: Sequence[tuple[int, float]], target_m: float
-) -> float | None:
-    """Fastest time to cover ``target_m`` in a run via a sliding window.
+) -> tuple[int, int] | None:
+    """First and last index of the fastest stretch that covers ``target_m``.
 
     ``points`` are (offset_s, cumulative_distance_m) ordered by time. Every step
     outside a GPS jump is a plausible running speed, so no fixed pace floor is
     applied (a real 200 m sprint is faster than any whole-run floor).
     """
     jumped = _jumped_distance(points)
-    best: float | None = None
+    best: tuple[int, int] | None = None
+    best_s = math.inf
     start = 0
     for end, (offset, covered) in enumerate(points):
         while covered - points[start][1] >= target_m:
             elapsed = offset - points[start][0]
             trusted = jumped[end] - jumped[start] <= _MAX_JUMP_SHARE * target_m
-            if trusted and elapsed > 0 and (best is None or elapsed < best):
-                best = float(elapsed)
+            if trusted and 0 < elapsed < best_s:
+                best, best_s = (start, end), elapsed
             start += 1
     return best
+
+
+def best_effort_seconds(
+    points: Sequence[tuple[int, float]], target_m: float
+) -> float | None:
+    """Fastest time to cover ``target_m`` anywhere in a run."""
+    stretch = _fastest_stretch(points, target_m)
+    if stretch is None:
+        return None
+    start, end = stretch
+    return float(points[end][0] - points[start][0])
 
 
 @dataclass(frozen=True)
@@ -498,6 +510,7 @@ class EffortRecord:
     distance_m: float
     seconds: float
     when: date
+    avg_hr: float | None = None  # inside the effort, not over the whole run
 
     @property
     def pace_s_per_km(self) -> float:
@@ -516,18 +529,31 @@ def best_effort_records(
     distance out of the per-point streams — so a hard 1k inside a long run
     still counts, and shorter distances are correctly faster.
     """
-    best: dict[str, tuple[float, date]] = {}
+    best: dict[str, EffortRecord] = {}
     for run in sorted(runs, key=lambda r: r.start):
-        stream = [(o, d) for o, d, _hr, _v in _stream(conn, run.activity_id)]
+        stream = _stream(conn, run.activity_id)
+        points = [(o, d) for o, d, _hr, _v in stream]
         for label, target in distances:
-            seconds = best_effort_seconds(stream, target)
-            if seconds is not None and (label not in best or seconds < best[label][0]):
-                best[label] = (seconds, run.start.date())
-    return [
-        EffortRecord(label, target, best[label][0], best[label][1])
-        for label, target in distances
-        if label in best
-    ]
+            stretch = _fastest_stretch(points, target)
+            if stretch is None:
+                continue
+            start, end = stretch
+            seconds = float(points[end][0] - points[start][0])
+            if label in best and seconds >= best[label].seconds:
+                continue
+            beats = [
+                bpm
+                for _o, _d, hr, _v in stream[start : end + 1]
+                if (bpm := quality.plausible_hr(hr)) is not None
+            ]
+            best[label] = EffortRecord(
+                label,
+                target,
+                seconds,
+                run.start.date(),
+                avg_hr=statistics.fmean(beats) if beats else None,
+            )
+    return [best[label] for label, _target in distances if label in best]
 
 
 @dataclass(frozen=True)

@@ -99,6 +99,24 @@ def test_race_goal_reads_the_race_row(row: str, expected: RaceGoal | None) -> No
     assert _parse(f"# Plan 2026-07-16\n{row}\n").race_goal == expected
 
 
+@pytest.mark.parametrize(
+    ("kind", "distance_m"),
+    [
+        ("🏁 10k RACE", 10000.0),
+        ("10k CHECKPOINT (TM)", 10000.0),
+        ("5 km TT", 5000.0),
+        ("RACE", None),
+        ("Race-pace 10k", None),
+        ("Easy", None),
+    ],
+)
+def test_test_distance_reads_races_and_time_trials(
+    kind: str, distance_m: float | None
+) -> None:
+    session = _parse(f"| Jul 23 | Thu | {kind} | by feel | max | go |").sessions[0]
+    assert session.test_distance_m == distance_m
+
+
 def test_compound_pace_takes_first_band() -> None:
     session = _parse().session_on(date(2026, 7, 26))
     assert session is not None

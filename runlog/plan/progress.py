@@ -81,6 +81,7 @@ class WorkoutDetail:
     avg_stride_length_m: float | None = None
     cardiac_drift_pct: float | None = None  # +ve = HR drifted up for same pace
     running_economy: float | None = None  # m/s per watt
+    efforts: tuple[analytics.EffortRecord, ...] = ()  # fastest at each distance
 
 
 @dataclass(frozen=True)
@@ -380,6 +381,7 @@ def workout_detail(
         avg_stride_length_m=run.avg_stride_length_m,
         cardiac_drift_pct=physiology.cardiac_drift_pct(stream) if stream else None,
         running_economy=metrics.running_economy(run),
+        efforts=tuple(analytics.best_effort_records(conn, [run])),
     )
 
 

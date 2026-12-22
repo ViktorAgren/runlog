@@ -269,6 +269,39 @@ def test_best_effort_records_uses_continuous_segments() -> None:
     assert records["2k"] == (400.0, 200.0, date(2026, 6, 1))
 
 
+def test_best_effort_records_averages_heart_rate_inside_the_effort() -> None:
+    conn = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(conn)
+    # A kilometre of jogging at HR 120, then one at 5 m/s and HR 180.
+    stream = tuple(
+        StreamPoint(
+            offset_s=t,
+            distance_m=2.5 * t if t < 400 else 1000.0 + 5.0 * (t - 400),
+            hr=120.0 if t < 400 else 180.0,
+        )
+        for t in range(601)
+    )
+    when = datetime(2026, 6, 1, 7, tzinfo=UTC)
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("tt"),
+                sport_type="Run",
+                start_time_utc=when,
+                distance_m=2000.0,
+                moving_s=600,
+            ),
+            stream=stream,
+        ),
+    )
+    runs = metrics.canonical_run_activities(conn)
+    assert analytics.best_effort_records(conn, runs, [("1k", 1000.0)]) == [
+        analytics.EffortRecord("1k", 1000.0, 200.0, date(2026, 6, 1), avg_hr=180.0)
+    ]
+
+
 def test_mean_ef_averages_speed_per_hr_and_drops_zero_hr() -> None:
     # ratios 10/100 and 10/200 -> mean 0.075; the hr<=0 sample is dropped.
     assert math.isclose(

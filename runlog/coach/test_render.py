@@ -16,7 +16,13 @@ from runlog.coach.daily import EffortLine, Guidance, LastCard, TodayCard
 from runlog.coach.limiters import LimiterCard, LimiterFinding
 from runlog.coach.weekly import SessionReview, WeeklyCard, WeekReview
 from runlog.domain import RaceGoal
-from runlog.plan.grading import FinishGrade, RepGrade, SessionGrade, SteadyGrade
+from runlog.plan.grading import (
+    FinishGrade,
+    RaceGrade,
+    RepGrade,
+    SessionGrade,
+    SteadyGrade,
+)
 from runlog.plan.progress import WorkoutDetail
 from runlog.plan.schedule import PlannedSession
 
@@ -267,6 +273,13 @@ _STEADY = SteadyGrade(
 def test_render_last_long_run(grade: SessionGrade | None, expected: list[str]) -> None:
     lines = render.render_last(_last_card(_LONG_RUN, grade)).splitlines()
     assert lines[4:-1] == expected
+
+
+def test_render_last_shows_the_time_of_a_time_trial() -> None:
+    session = replace(_session(), kind="5k TT", description="WU → 5k → CD")
+    grade = RaceGrade(distance_m=5000.0, seconds=1290.0, avg_hr=176.4)
+    lines = render.render_last(_last_card(session, grade)).splitlines()
+    assert lines[4:-1] == ["  result    5k in 21:30 · 4:18/km · HR 176"]
 
 
 def test_render_last_without_a_band() -> None:

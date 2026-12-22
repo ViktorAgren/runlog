@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
 
+from runlog.analyze.analytics import EffortRecord
 from runlog.plan import grading
-from runlog.plan.grading import FinishGrade, RepGrade, SteadyGrade
+from runlog.plan.grading import FinishGrade, RaceGrade, RepGrade, SteadyGrade
 from runlog.plan.progress import LapSplit, WorkoutDetail
 from runlog.plan.schedule import PlannedSession
 
@@ -128,6 +130,30 @@ def test_grade_counts_every_rep_when_the_plan_gives_no_set() -> None:
 def test_grade_none_when_the_laps_hold_no_planned_reps() -> None:
     session = _session(_THRESHOLD, (295.0, 305.0), (168, 178))
     assert grading.grade(session, _detail()) is None
+
+
+@pytest.mark.parametrize(
+    ("efforts", "expected"),
+    [
+        (
+            (
+                EffortRecord("5k", 5000.0, 1290.0, _DAY, avg_hr=176.0),
+                EffortRecord("10k", 10000.0, 2600.0, _DAY, avg_hr=178.0),
+            ),
+            RaceGrade(distance_m=10000.0, seconds=2600.0, avg_hr=178.0),
+        ),
+        ((EffortRecord("5k", 5000.0, 1290.0, _DAY, avg_hr=176.0),), None),  # cut short
+    ],
+)
+def test_grade_judges_a_time_trial_by_its_time(
+    efforts: tuple[EffortRecord, ...], expected: RaceGrade | None
+) -> None:
+    session = replace(
+        _session("WU 12 min → TT → CD 12 min", (None, None), (None, None)),
+        kind="10k CHECKPOINT (TM)",
+    )
+    laps = (_lap(720, 2000.0), _lap(2600, 10000.0), _lap(720, 1800.0))
+    assert grading.grade(session, replace(_detail(laps), efforts=efforts)) == expected
 
 
 def test_grade_none_when_nothing_steady_was_run() -> None:

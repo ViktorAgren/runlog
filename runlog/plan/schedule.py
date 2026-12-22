@@ -45,6 +45,7 @@ _HR_BAND = re.compile(r"(\d{2,3})\s*-\s*(\d{2,3})")
 _HR_CAP = re.compile(r"[≤<]\s*(\d{2,3})")
 # Upper case only: "Race-pace reps" is a workout, not a race.
 _RACE = re.compile(r"\bRACE\b")
+_TEST = re.compile(r"\b(?:RACE|CHECKPOINT|TT)\b")
 _RACE_DISTANCE = re.compile(r"([\d.]+)\s*km?\b")
 # "4×[6 min T · 90 s jog]": the brackets mark the main set, which keeps short
 # add-ons such as "6×30 s fast" out.
@@ -130,6 +131,12 @@ class PlannedSession:
         return _EASY_KIND.match(self.kind) is not None
 
     @property
+    def test_distance_m(self) -> float | None:
+        """Distance of a race, checkpoint or time trial; None for anything else."""
+        distance = _RACE_DISTANCE.search(self.kind) if _TEST.search(self.kind) else None
+        return float(distance.group(1)) * 1000 if distance else None
+
+    @property
     def is_hr_capped(self) -> bool:
         """Easy running led by a heart-rate ceiling, so any slower pace is fine."""
         return self.hr_low is None and self.hr_high is not None
@@ -151,14 +158,14 @@ class PlanSchedule:
     @property
     def race_goal(self) -> RaceGoal | None:
         race = self.race
-        distance = _RACE_DISTANCE.search(race.kind) if race else None
-        if race is None or distance is None:
+        distance_m = race.test_distance_m if race else None
+        if race is None or distance_m is None:
             return None
-        km = float(distance.group(1))
+        pace_s = race.pace_low_s
         return RaceGoal(
             day=race.day,
-            distance_m=km * 1000,
-            target_s=race.pace_low_s * km if race.pace_low_s is not None else None,
+            distance_m=distance_m,
+            target_s=pace_s * distance_m / 1000 if pace_s is not None else None,
         )
 
 

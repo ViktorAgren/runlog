@@ -74,7 +74,16 @@ class SteadyGrade:
     finish: FinishGrade | None
 
 
-SessionGrade = RepGrade | SteadyGrade
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RaceGrade:
+    """A race or time trial, which only its time can judge."""
+
+    distance_m: float
+    seconds: float
+    avg_hr: float | None
+
+
+SessionGrade = RepGrade | SteadyGrade | RaceGrade
 
 
 def pace_verdict(
@@ -210,8 +219,19 @@ def _grade_steady(session: PlannedSession, detail: WorkoutDetail) -> SteadyGrade
     )
 
 
+def _grade_race(distance_m: float, detail: WorkoutDetail) -> RaceGrade | None:
+    effort = next((e for e in detail.efforts if e.distance_m == distance_m), None)
+    if effort is None:
+        return None
+    return RaceGrade(
+        distance_m=distance_m, seconds=effort.seconds, avg_hr=effort.avg_hr
+    )
+
+
 def grade(session: PlannedSession, detail: WorkoutDetail) -> SessionGrade | None:
-    """How a run measured up; None when its laps don't show what was planned."""
+    """How a run measured up; None when it doesn't show what was planned."""
+    if session.test_distance_m is not None:
+        return _grade_race(session.test_distance_m, detail)
     reps = progress.work_reps(detail.laps)
     if reps:
         return _grade_reps(session, reps)

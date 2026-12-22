@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from runlog.analyze import metrics
+from runlog.analyze.analytics import EffortRecord
 from runlog.db import store
 from runlog.domain import Activity, ActivityRecord, Lap, SourceId, StreamPoint
 from runlog.plan.progress import (
@@ -133,6 +134,15 @@ def _add_run_with_laps(
             laps=laps,
             stream=stream,
         ),
+    )
+
+
+def test_workout_detail_holds_the_runs_best_efforts(conn: sqlite3.Connection) -> None:
+    _add_run(conn, datetime(2026, 6, 1, 7, tzinfo=UTC))
+    run = metrics.canonical_run_activities(conn)[0]
+    detail = workout_detail(conn, run, hr_max=190.0)
+    assert detail.efforts[-1] == EffortRecord(
+        "1k", 1000.0, 334.0, date(2026, 6, 1), avg_hr=150.0
     )
 
 
