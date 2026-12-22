@@ -22,7 +22,7 @@ from runlog.analyze import (
     streams,
 )
 from runlog.db import queries
-from runlog.plan import grading, progress
+from runlog.plan import adherence, grading, progress
 
 if TYPE_CHECKING:
     import sqlite3
@@ -80,7 +80,7 @@ class EffortLine:
 class LastCard:
     detail: WorkoutDetail
     km_splits: tuple[float, ...]
-    session: PlannedSession | None  # what the plan asked for that day
+    session: PlannedSession | None  # what the run did, else what its day asked for
     grade: SessionGrade | None  # None also when the laps can't show the session
     efforts: tuple[EffortLine, ...]
 
@@ -150,6 +150,32 @@ def _resolve_hr_max(
         return hr_max
     samples = queries.hr_samples(conn, [r.activity_id for r in runs])
     return metrics.estimated_hr_max(samples)
+
+
+def plan_workouts(
+    conn: sqlite3.Connection,
+    schedule: PlanSchedule,
+    runs: Sequence[Run],
+    hr_max: float | None,
+    hr_rest: float | None,
+) -> list[WorkoutDetail]:
+    """Every run since the plan's first session, in the detail grading needs."""
+    hr_max_value = _resolve_hr_max(conn, runs, hr_max)
+    hr_rest_value = hr_rest if hr_rest is not None else metrics.resting_hr_median(conn)
+    return [
+        progress.workout_detail(conn, run, hr_max_value, hr_rest_value)
+        for run in runs
+        if schedule.sessions and run.start.date() >= schedule.sessions[0].day
+    ]
+
+
+def _session_done(
+    schedule: PlanSchedule, workouts: Sequence[WorkoutDetail], run: WorkoutDetail
+) -> PlannedSession | None:
+    """The session a run did, which need not be the one planned for its day."""
+    due = [session for session in schedule.sessions if session.day <= run.day]
+    done = adherence.match_runs(due, workouts)
+    return next((session for session in due if done.get(session.day) == run), None)
 
 
 def build_today(
@@ -241,7 +267,12 @@ def build_last(
         streams.km_split_paces(streams.full_stream(conn, run.activity_id))
     )
 
-    session = schedule.session_on(run.start.date()) if schedule else None
+    session = grade = None
+    if schedule is not None:
+        workouts = plan_workouts(conn, schedule, runs, hr_max, hr_rest)
+        session = _session_done(schedule, workouts, detail)
+        grade = grading.grade(session, detail) if session else None
+        session = session or schedule.session_on(detail.day)
 
     timeline = records.records_timeline(conn, runs)
     fresh_kinds = {e.kind for e in records.new_records(timeline, run.start.date())}
@@ -269,6 +300,6 @@ def build_last(
         detail=detail,
         km_splits=km_splits,
         session=session,
-        grade=grading.grade(session, detail) if session else None,
+        grade=grade,
         efforts=tuple(efforts),
     )

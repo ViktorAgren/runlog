@@ -10,9 +10,16 @@ import pytest
 
 from runlog.coach import daily
 from runlog.db import store
-from runlog.domain import Activity, ActivityRecord, HealthMetric, SourceId, StreamPoint
+from runlog.domain import (
+    Activity,
+    ActivityRecord,
+    HealthMetric,
+    Lap,
+    SourceId,
+    StreamPoint,
+)
 from runlog.plan import schedule
-from runlog.plan.grading import SteadyGrade
+from runlog.plan.grading import RepGrade, SteadyGrade
 
 
 class TestGuidance:
@@ -167,6 +174,56 @@ def test_build_last_grades_the_run_against_its_bands(
         peak_hr=None,
         hr_verdict="OVER CAP",
         finish=None,
+    )
+
+
+def _lap(index: int, seconds: int, metres: float) -> Lap:
+    return Lap(
+        lap_index=index,
+        elapsed_s=seconds,
+        distance_m=metres,
+        avg_pace_s_per_km=seconds / metres * 1000,
+    )
+
+
+def test_build_last_grades_a_moved_session_against_its_own_plan(
+    conn: sqlite3.Connection,
+) -> None:
+    # Tuesday's threshold run on Wednesday, when the plan asks for an easy run.
+    laps = [(900, 2500.0), (480, 1600.0), (90, 200.0), (480, 1600.0), (600, 1500.0)]
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("moved"),
+                sport_type="Run",
+                start_time_utc=datetime(2026, 7, 15, 7, tzinfo=UTC),
+                distance_m=7400.0,
+                moving_s=2550,
+            ),
+            laps=tuple(_lap(i, *lap) for i, lap in enumerate(laps)),
+        ),
+    )
+    rows = (
+        "| Jul 14 | Tue | Threshold | 4:55–5:05/km | 165–175 | 2×[8 min T · 90 s] |\n"
+        "| Jul 15 | Wed | Easy | 6:00–6:40/km | ≤145 | 45 min |"
+    )
+    sched = schedule.parse_schedule(rows, Path("p.md"), date(2026, 7, 14))
+
+    card = daily.build_last(conn, sched, date(2026, 7, 15), hr_max=193.0)
+    assert card is not None and card.session is not None
+    assert (card.session.day, card.grade) == (
+        date(2026, 7, 14),
+        RepGrade(
+            planned=2,
+            full=2,
+            paces=(300.0, 300.0),
+            pace_s_per_km=300.0,
+            pace_verdict="IN BAND",
+            peak_hr=None,
+            hr_verdict=None,
+        ),
     )
 
 

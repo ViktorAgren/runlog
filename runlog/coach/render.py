@@ -186,7 +186,8 @@ def render_last(card: LastCard) -> str:
                 "Plan", f"{session.kind} ({session.day:%b %-d}): {session.description}"
             )
         )
-        lines += _grade_rows(session, card.grade)
+        if not session.is_rest:
+            lines += _grade_rows(session, card.grade)
 
     if card.efforts:
         parts = []

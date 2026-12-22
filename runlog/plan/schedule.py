@@ -51,6 +51,12 @@ _RACE_DISTANCE = re.compile(r"([\d.]+)\s*km?\b")
 _REP_SET = re.compile(r"(\d+)\s*[×x]\s*\[\s*([\d.]+)\s*(min|s)\b")
 # "1:45; last 15 min @ Marathon 4:55-5:10/km"
 _FINISH = re.compile(r"\blast\s+(\d+)\s*min\s*@(.*)")
+# "… · ~55 min" gives a workout's whole length; easy running opens with it, as
+# "60 min", "25-30 min" or "1:45".
+_TOTAL_MIN = re.compile(r"~\s*(\d+)\s*min\b")
+_LEADING_MIN = re.compile(r"^(\d+)(?:\s*-\s*\d+)?\s*min\b")
+_LEADING_CLOCK = re.compile(r"^(\d+):(\d{2})\b")
+_EASY_KIND = re.compile(r"^(?:easy|recovery|long|strides)\b", re.IGNORECASE)
 _REVISED = re.compile(r"Revised (\d{4}-\d{2}-\d{2})")
 _ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 # A session dated further than this before the plan date belongs to next year.
@@ -108,6 +114,20 @@ class PlannedSession:
         return Finish(
             seconds=int(match.group(1)) * 60, pace_low_s=low, pace_high_s=high
         )
+
+    @property
+    def minutes(self) -> float | None:
+        """Planned length of the whole session; None when it is given in km."""
+        text = _normalize_dashes(self.description).strip()
+        if clock := _LEADING_CLOCK.match(text):
+            return float(int(clock.group(1)) * 60 + int(clock.group(2)))
+        length = _TOTAL_MIN.search(text) or _LEADING_MIN.match(text)
+        return float(length.group(1)) if length else None
+
+    @property
+    def is_easy(self) -> bool:
+        """Easy, recovery or long running, as opposed to a workout or a race."""
+        return _EASY_KIND.match(self.kind) is not None
 
     @property
     def is_hr_capped(self) -> bool:

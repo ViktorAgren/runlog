@@ -228,3 +228,18 @@ def test_finish_reads_the_faster_closing_stretch(
 )
 def test_is_hr_capped_only_with_a_ceiling_and_no_floor(hr: str, capped: bool) -> None:
     assert _session("60 min", hr).is_hr_capped is capped
+
+
+@pytest.mark.parametrize(
+    ("description", "minutes"),
+    [
+        ("WU 15 min + 4×[6 min T · 90 s jog] + CD 10 min · ~55 min", 55.0),
+        ("60 min + 6×20 s strides", 60.0),
+        ("1:45; last 15 min @ Marathon 4:55–5:10/km", 105.0),
+        ("25–30 min very easy, or rest", 25.0),
+        ("8 km + 4×20 s strides", None),
+        ("WU 15 min easy + 4×20 s strides → 10 km", None),
+    ],
+)
+def test_session_minutes(description: str, minutes: float | None) -> None:
+    assert _session(description).minutes == minutes

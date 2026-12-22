@@ -288,6 +288,12 @@ def test_render_last_without_a_band() -> None:
     ]
 
 
+def test_render_last_grades_nothing_on_a_rest_day() -> None:
+    rest = replace(_session(), kind="Rest", description="Full rest", is_rest=True)
+    lines = render.render_last(_last_card(rest, None)).splitlines()
+    assert lines[3:-1] == ["Plan        Rest (Jul 16): Full rest"]
+
+
 def test_render_limiters_full_card() -> None:
     card = LimiterCard(
         day=date(2026, 11, 17),
