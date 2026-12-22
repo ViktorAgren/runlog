@@ -400,8 +400,12 @@ def road_chart(road: Road, out_dir: Path) -> Path:
     for past in road.past:
         worth, when = line.worth_s(past.test), past.test.effort.when
         ax.scatter([when], [worth], s=90, color=PRIMARY, edgecolor="white", lw=2)
-        clear_of_the_line = (0, -14) if past.needed_s is None else (10, -8)
-        _note(ax, when, worth, past.test.effort.label, clear_of_the_line)
+        offset = (0, -14)
+        if past.needed_s is not None:
+            # On the side of the test that the line, rising to the right, is not on.
+            ahead = past.test.effort.seconds <= past.needed_s
+            offset = (0, 14) if ahead else (10, -8)
+        _note(ax, when, worth, past.test.effort.label, offset)
     ax.scatter([line.race_day], [line.target_s], s=80, marker="D", color=INK, zorder=4)
     goal = f"goal {_format_pace(line.target_s)}"
     _note(ax, line.race_day, line.target_s, goal, (0, 16))
