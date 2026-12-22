@@ -36,6 +36,12 @@ class RaceForecast:
     high_s: float
     basis: EffortRecord  # the effort the prediction is scaled from
 
+    @property
+    def spread(self) -> str | None:
+        """Fastest to slowest model; None once the distance itself has been run."""
+        low, high = format_race_time(self.low_s), format_race_time(self.high_s)
+        return None if low == high else f"{low}-{high}"
+
 
 def format_race_time(seconds: float) -> str:
     """Race time as ``M:SS`` (or ``H:MM:SS`` for an hour or more)."""
@@ -79,13 +85,15 @@ def race_forecast(
 def describe(forecast: RaceForecast, today: date) -> str:
     """One line: the race, what it would take today, and the goal."""
     goal, basis = forecast.goal, forecast.basis
+    source = (
+        f"from {basis.label} {format_race_time(basis.seconds)} "
+        f"on {basis.when.day} {basis.when:%b}"
+    )
+    detail = f"{forecast.spread}, {source}" if forecast.spread else source
     line = (
         f"{goal.distance_m / 1000:.0f} km on {goal.day} "
         f"({(goal.day - today).days} d): "
-        f"{format_race_time(forecast.predicted_s)} if raced today "
-        f"({format_race_time(forecast.low_s)}-{format_race_time(forecast.high_s)}, "
-        f"from {basis.label} {format_race_time(basis.seconds)} "
-        f"on {basis.when.day} {basis.when:%b})"
+        f"{format_race_time(forecast.predicted_s)} if raced today ({detail})"
     )
     if goal.target_s is None:
         return line

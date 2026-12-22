@@ -119,3 +119,16 @@ def test_describe_names_the_effort_and_the_goal(
         "10 km on 2026-12-06 (14 d): 42:56 if raced today "
         f"(42:40-43:20, from 5k 20:42 on 14 Nov){ending}"
     )
+
+
+def test_describe_gives_no_range_for_a_distance_already_run() -> None:
+    result = forecast.RaceForecast(
+        goal=RaceGoal(day=date(2026, 12, 6), distance_m=10000.0, target_s=None),
+        predicted_s=2550.0,
+        low_s=2550.0,
+        high_s=2550.0,
+        basis=EffortRecord("10k", 10000.0, 2550.0, date(2026, 11, 14)),
+    )
+    assert forecast.describe(result, date(2026, 11, 22)) == (
+        "10 km on 2026-12-06 (14 d): 42:30 if raced today (from 10k 42:30 on 14 Nov)"
+    )
