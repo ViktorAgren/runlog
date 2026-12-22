@@ -315,6 +315,10 @@ const days = page.weeks.flatMap(week => week.days).filter(Boolean);
 const dayOf = new Map(days.map(day => [day.session.day, day]));
 const isHard = day => day.effort >= 4;
 const isWaiting = day => day.status === 'OPEN' && dateOf(day) > page.through && dateOf(day) <= today;
+/* Not run, and without a day ahead to run it on. */
+const isMissed = day => slotOf(day)
+  ? day.status === 'MISSED' && dateOf(day) <= page.through
+  : Boolean(day.status) && day.session.day <= page.through;
 const lastHard = days.findLast(day => day.run && isHard(day));
 /* Opens on this week: its last hard session once that is in, and until then on today. */
 const startOfWeek = addDays(today, -weekday(today));
@@ -565,12 +569,12 @@ function dayClass(day) {
 
 function dayMark(day) {
   if (day.run) return '✓';
-  return day.status === 'MISSED' ? '–' : '';
+  return isMissed(day) ? '–' : '';
 }
 
 function dayLabel(day) {
-  const states = { DONE: ', done', MOVED: ', done on another day', MISSED: ', not run' };
-  return `${longDate(dateOf(day) || day.session.day)}, ${day.title}${states[day.status] || ''}`;
+  const state = isMissed(day) ? ', not run' : { DONE: ', done', MOVED: ', done on another day' }[day.status] || '';
+  return `${longDate(dateOf(day) || day.session.day)}, ${day.title}${state}`;
 }
 
 function drawWeek() {
@@ -633,8 +637,8 @@ function stateLine(day) {
   const slot = slotOf(day);
   if (slot?.isShorter) return `Run ${insteadOf(slot)}: you are coming back from days off.`;
   if (isWaiting(day)) return `Your exports end on ${longDate(page.through)}. What you ran here shows up after the next one.`;
-  if (day.status === 'MISSED') return 'Not run.';
-  if (day.status === 'OPEN' && day.session.day <= page.through) return 'Not run yet. There is still room for it this week.';
+  if (isMissed(day)) return 'Not run.';
+  if (day.status && !day.run && day.session.day <= page.through) return 'Not run yet. There is still room for it this week.';
   return '';
 }
 
@@ -877,7 +881,7 @@ function drawCalendarLegend() {
     ...efforts.map((name, index) => entry(`effort-${index + 1}`, name)),
     ...(page.weeks.some(week => week.is_outlined) ? [entry('unwritten', 'Not written yet')] : []),
     ...(days.some(isWaiting) ? [entry('waiting effort-4', 'Waiting for your next export')] : []),
-    ...(days.some(day => day.status === 'MISSED') ? [el('span', {}, '– Not run')] : []),
+    ...(days.some(day => slotOf(day) && isMissed(day)) ? [el('span', {}, '– Not run')] : []),
     ...(arranged.some(({ slots }) => slots.some(slot => slot.isOut)) ? [el('span', {}, '× No run that day')] : []));
 }
 
@@ -975,7 +979,11 @@ function drawWhatIf() {
 }
 
 function drawLine() {
-  const { title, points, marks } = page.line;
+  const { title, points } = page.line;
+  const marks = page.line.marks.map(mark => {
+    const on = mark.is_run ? mark.day : dateOfRung(mark);
+    return { ...mark, day: on, label: mark.label.replace(shortDate(mark.day), shortDate(on)) };
+  });
   const seconds = [...points.map(point => point[1]), ...marks.map(mark => mark.seconds)];
   const low = Math.min(...seconds), high = Math.max(...seconds), room = (high - low) * .12;
   drawLines(byId('line'), {

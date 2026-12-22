@@ -112,6 +112,7 @@ def _run(day: date, session: PlannedSession) -> WorkoutDetail:
         _detail((_lap(900, 2500.0), *reps, _lap(600, 1500.0)) if reps else ()),
         activity_id=ActivityId(session.day.toordinal()),
         day=day,
+        moving_s=round((session.minutes or 0.0) * 60),
         hard_pct=0.0 if session.is_easy else 40.0,
     )
 
