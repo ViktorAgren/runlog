@@ -277,6 +277,18 @@ def pacing_stats(stream: Sequence[StreamSample]) -> PacingStats | None:
     )
 
 
+def pacing_negative_split_pct(stream: Sequence[StreamSample]) -> float | None:
+    """Negative-split % for one run (None when it has fewer than two km splits)."""
+    ps = pacing_stats(stream)
+    return ps.negative_split_pct if ps else None
+
+
+def pacing_evenness_cv(stream: Sequence[StreamSample]) -> float | None:
+    """Pace-evenness CV for one run (None when it has fewer than two km splits)."""
+    ps = pacing_stats(stream)
+    return ps.even_cv if ps else None
+
+
 def run_stream_series(
     conn: sqlite3.Connection,
     runs: Sequence[Run],
