@@ -5,19 +5,23 @@ metrics` for canonical runs and adds the heavier models:
 
 * Banister TRIMP -> Performance Management Chart (Fitness/Fatigue/Form).
 * Acute:chronic workload ratio (injury-risk indicator).
-* Efficiency factor (speed per heartbeat) with a fitted linear trend.
-* Aerobic decoupling (cardiac drift) from the HR + velocity streams.
+* Efficiency factor (speed per heartbeat) with a fitted linear trend, and per
+  run over its steady laps only.
+* Aerobic decoupling (cardiac drift) over each long run's steady stretch, from
+  the HR + velocity streams.
 * True best efforts (fastest continuous 1k/5k/10k) via a sliding window over
   the per-point distance/time streams.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
+from runlog.analyze import metrics, streams
 from runlog.db import queries
 
 if TYPE_CHECKING:
@@ -25,8 +29,10 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from runlog.analyze.metrics import Run
+    from runlog.analyze.streams import StreamSample
     from runlog.config import Sex
     from runlog.domain import ActivityId
+    from runlog.plan.progress import LapSplit
 
 # Banister TRIMP weighting factors by sex (HRr is the heart-rate reserve
 # fraction): the exponential weights hard efforts, differently for each sex.
@@ -219,14 +225,170 @@ def acwr_series(
 # --- Efficiency factor ------------------------------------------------------
 
 
+def _whole_run_ef(run: Run) -> float | None:
+    if run.avg_hr and run.moving_s and run.distance_m and run.avg_hr > 0:
+        return run.distance_m / (run.moving_s / 60) / run.avg_hr
+    return None
+
+
 def efficiency_factor(runs: Sequence[Run]) -> list[tuple[date, float]]:
     """Speed-per-heartbeat (m/min per bpm x100) per run; rising = fitter."""
     points: list[tuple[date, float]] = []
     for run in runs:
-        if run.avg_hr and run.moving_s and run.distance_m and run.avg_hr > 0:
-            speed_m_per_min = run.distance_m / (run.moving_s / 60)
-            points.append((run.start.date(), round(speed_m_per_min / run.avg_hr, 3)))
+        ef = _whole_run_ef(run)
+        if ef is not None:
+            points.append((run.start.date(), round(ef, 3)))
     return points
+
+
+# A lap is steady running when its pace is within 8% of the run's median lap
+# pace, so a faster progression finish (e.g. at marathon pace), a warm-up or a
+# walking cool-down falls outside the run's steady stretch.
+_STEADY_PACE_RATIO = 1.08
+# Shorter laps are transitions whose pace is noise (as for progress's rep
+# detection): they neither join nor break a steady stretch.
+_MIN_STEADY_LAP_M = 200.0
+
+
+@dataclass(frozen=True)
+class _PacedLap:
+    position: int
+    distance_m: float
+    pace_s_per_km: float
+
+    @property
+    def seconds(self) -> float:
+        # From pace rather than the lap's elapsed time, so pauses are left out.
+        return self.distance_m * self.pace_s_per_km / 1000
+
+
+def _paced_laps(laps: tuple[LapSplit, ...]) -> list[_PacedLap]:
+    low, high = metrics.PLAUSIBLE_PACE_S_PER_KM
+    return [
+        _PacedLap(i, lap.distance_m, lap.pace_s_per_km)
+        for i, lap in enumerate(laps)
+        if lap.distance_m is not None
+        and lap.distance_m >= _MIN_STEADY_LAP_M
+        and lap.pace_s_per_km is not None
+        and low <= lap.pace_s_per_km <= high
+    ]
+
+
+def _seconds(laps: Sequence[_PacedLap]) -> float:
+    return sum(lap.seconds for lap in laps)
+
+
+def _median_pace(laps: Sequence[_PacedLap]) -> float:
+    # Weighted by time, so a long steady lap outweighs a short fast finish.
+    ordered = sorted(laps, key=lambda lap: lap.pace_s_per_km)
+    half = _seconds(ordered) / 2
+    elapsed = itertools.accumulate(lap.seconds for lap in ordered)
+    return next(
+        lap.pace_s_per_km
+        for lap, upto in zip(ordered, elapsed, strict=True)
+        if upto >= half
+    )
+
+
+def steady_stretch(laps: tuple[LapSplit, ...]) -> range | None:
+    """Positions of the laps holding a run's steady running; None if structured."""
+    # plan.progress imports this module, so importing it at the top would cycle.
+    from runlog.plan import progress
+
+    paced = _paced_laps(laps)
+    if not paced or progress.interval_summary(laps) is not None:
+        return None
+    median = _median_pace(paced)
+    best: list[_PacedLap] = []
+    current: list[_PacedLap] = []
+    for lap in paced:
+        steady = (
+            median / _STEADY_PACE_RATIO
+            <= lap.pace_s_per_km
+            <= median * _STEADY_PACE_RATIO
+        )
+        current = [*current, lap] if steady else []
+        if _seconds(current) > _seconds(best):
+            best = current
+    # A stretch holding under half the running (a tempo between a warm-up and a
+    # cool-down) does not make the run steady.
+    if 2 * _seconds(best) < _seconds(paced):
+        return None
+    return range(best[0].position, best[-1].position + 1)
+
+
+def _metres_per_beat(laps: Sequence[LapSplit]) -> float | None:
+    measured = [
+        (lap.distance_m or 0.0, lap.avg_hr * lap.seconds / 60)
+        for lap in laps
+        if lap.avg_hr and lap.seconds
+    ]
+    beats = sum(lap_beats for _metres, lap_beats in measured)
+    return sum(metres for metres, _beats in measured) / beats if beats else None
+
+
+def _measured_whole(laps: tuple[LapSplit, ...]) -> bool:
+    # Laps without a plausible distance carry no pace, so like a run recorded
+    # without laps they show no structure to measure apart.
+    return len(laps) < 2 or not _paced_laps(laps)
+
+
+def steady_ef(run: Run, laps: tuple[LapSplit, ...]) -> float | None:
+    """Efficiency factor over the steady laps, or the whole run without paced laps."""
+    whole = _whole_run_ef(run)
+    if whole is None:
+        return None
+    if _measured_whole(laps):
+        return round(whole, 3)
+    stretch = steady_stretch(laps)
+    if stretch is None:
+        return None
+    paced = {lap.position for lap in _paced_laps(laps)}
+    steady = _metres_per_beat([laps[i] for i in stretch if i in paced])
+    overall = _metres_per_beat(laps)
+    if steady is None or overall is None:
+        return None
+    # Lap times can include stops that the run's moving time leaves out, so the
+    # laps only scale the run's own efficiency by how its steady laps compare.
+    return round(whole * steady / overall, 3)
+
+
+def steady_efficiency_factor(
+    conn: sqlite3.Connection, runs: Sequence[Run]
+) -> list[tuple[date, float]]:
+    """Per-run efficiency factor over steady running; structured sessions skipped."""
+    points: list[tuple[date, float]] = []
+    for run in runs:
+        ef = steady_ef(run, _run_laps(conn, run.activity_id))
+        if ef is not None:
+            points.append((run.start.date(), ef))
+    return points
+
+
+def _run_laps(
+    conn: sqlite3.Connection, activity_id: ActivityId
+) -> tuple[LapSplit, ...]:
+    # plan.progress imports this module, so importing it at the top would cycle.
+    from runlog.plan import progress
+
+    # The laps of the recording that carries the stream, so their times line up.
+    source = int(queries.stream_bearing_id(conn, activity_id))
+    return tuple(
+        progress.LapSplit(
+            index=int(row["lap_index"]),
+            seconds=row["elapsed_s"],
+            distance_m=row["distance_m"],
+            pace_s_per_km=row["avg_pace_s_per_km"],
+            avg_hr=row["avg_hr"],
+        )
+        for row in conn.execute(
+            """
+            SELECT lap_index, elapsed_s, distance_m, avg_pace_s_per_km, avg_hr
+            FROM laps WHERE activity_id = ? ORDER BY lap_index
+            """,
+            (source,),
+        )
+    )
 
 
 # --- Stream-based analytics -------------------------------------------------
@@ -399,16 +561,62 @@ def run_effort_series(
     return points
 
 
+def _steady_window(
+    laps: tuple[LapSplit, ...], min_distance_m: float
+) -> tuple[float, float] | None:
+    if _measured_whole(laps):
+        return 0.0, math.inf
+    stretch = steady_stretch(laps)
+    if stretch is None:
+        return None
+    steady_m = sum(
+        lap.distance_m for lap in _paced_laps(laps) if lap.position in stretch
+    )
+    if steady_m < min_distance_m:
+        return None
+    # Elapsed lap times, not running times, line up with the stream's offsets.
+    start = sum(lap.seconds or 0 for lap in laps[: stretch.start])
+    steady_s = sum(lap.seconds or 0 for lap in laps[stretch.start : stretch.stop])
+    return start, start + steady_s
+
+
+def run_decoupling(
+    stream: Sequence[StreamSample],
+    laps: tuple[LapSplit, ...],
+    min_distance_m: float,
+) -> float | None:
+    """Decoupling % over a run's steady stretch of at least ``min_distance_m``."""
+    window = _steady_window(laps, min_distance_m)
+    if window is None:
+        return None
+    start, end = window
+    usable = [
+        (s.hr, s.velocity_mps)
+        for s in stream
+        if start <= s.offset_s < end and s.hr and s.velocity_mps
+    ]
+    if len(usable) < 4:
+        return None
+    mid = len(usable) // 2
+    ef_first = _mean_ef(usable[:mid])
+    if not ef_first:
+        return None
+    return round((ef_first - _mean_ef(usable[mid:])) / ef_first * 100, 1)
+
+
 def aerobic_decoupling(
     conn: sqlite3.Connection,
     runs: Sequence[Run],
     min_distance_km: float = 8.0,
     top_n: int = 20,
 ) -> list[tuple[date, float]]:
-    """Cardiac drift %: how much speed-per-HR fades from first to second half.
+    """Cardiac drift %: how much speed-per-HR fades over a run's steady stretch.
 
-    Positive means efficiency dropped in the second half (HR drifted up for the
-    same pace) — the classic aerobic-decoupling signal on longer runs.
+    Positive means efficiency dropped in the stretch's second half (HR drifted up
+    for the same pace) — the classic aerobic-decoupling signal on longer runs.
+    Interval sessions and runs without ``min_distance_km`` of steady running are
+    skipped, and a faster finish (e.g. at marathon pace) is left out: a planned
+    pace change is not drift.
     """
     candidates = sorted(
         (r for r in runs if r.distance_km and r.distance_km >= min_distance_km),
@@ -416,17 +624,13 @@ def aerobic_decoupling(
     )[-top_n:]
     series: list[tuple[date, float]] = []
     for run in candidates:
-        stream = _stream(conn, run.activity_id)
-        usable = [(hr, v) for _o, _d, hr, v in stream if hr and v]
-        if len(usable) < 4:
-            continue
-        mid = len(usable) // 2
-        ef_first = _mean_ef(usable[:mid])
-        ef_second = _mean_ef(usable[mid:])
-        if ef_first:
-            series.append(
-                (run.start.date(), round((ef_first - ef_second) / ef_first * 100, 1))
-            )
+        drift = run_decoupling(
+            streams.full_stream(conn, run.activity_id),
+            _run_laps(conn, run.activity_id),
+            min_distance_km * 1000,
+        )
+        if drift is not None:
+            series.append((run.start.date(), drift))
     return series
 
 

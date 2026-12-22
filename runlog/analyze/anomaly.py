@@ -7,8 +7,8 @@ athlete's recent norm -- not a fixed population threshold. Two families:
 * *Health/readiness* -- elevated resting HR, depressed HRV, low SpO2, short
   sleep, or blunted HR-recovery. When two or more fire on the same day it is a
   ``RedFlagDay`` (a plausible illness / overtraining signal).
-* *Performance* -- runs whose efficiency factor drops well below its rolling
-  baseline (unexpectedly slow for the effort).
+* *Performance* -- runs whose efficiency factor, over steady running only,
+  drops well below its rolling baseline (unexpectedly slow for the effort).
 """
 
 from __future__ import annotations
@@ -189,10 +189,15 @@ def red_flag_days(
     ]
 
 
-def performance_anomalies(runs: Sequence[Run], k: float = _DEFAULT_K) -> list[Anomaly]:
-    """Runs whose efficiency factor drops well below its rolling baseline."""
+def performance_anomalies(
+    conn: sqlite3.Connection, runs: Sequence[Run], k: float = _DEFAULT_K
+) -> list[Anomaly]:
+    """Runs whose steady-running efficiency drops well below its rolling baseline."""
     return detect_series(
-        analytics.efficiency_factor(runs), "efficiency_factor", Direction.LOW, k=k
+        analytics.steady_efficiency_factor(conn, runs),
+        "efficiency_factor",
+        Direction.LOW,
+        k=k,
     )
 
 
@@ -207,5 +212,5 @@ def analyze(
     return AnomalyReport(
         health=health,
         red_flag_days=red_flag_days(health),
-        performance=performance_anomalies(runs, k=k),
+        performance=performance_anomalies(conn, runs, k=k),
     )
