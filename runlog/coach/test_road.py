@@ -165,7 +165,7 @@ def _built(*past: PastTest, ahead: tuple[NextTest, ...] = (_AHEAD,)) -> Road:
 def _checked(seconds: float) -> PastTest:
     effort = EffortRecord("10k", 10000.0, seconds, _JULY, 178.0)
     return PastTest(
-        test=RaceTest(effort=effort, vdot=48.0), needed_s=2524.0, forecast=None
+        test=RaceTest(effort=effort, vdot=48.0), needed_s=2523.6, forecast=None
     )
 
 
@@ -187,6 +187,11 @@ def _checked(seconds: float) -> PastTest:
             _built(_checked(2510.0)),
             "ON TRACK",
             "Your 10k on 2 Jul took 41:50 and the line asked for 42:04: 0:14 ahead.",
+        ),
+        (
+            _built(_checked(2524.0)),
+            "ON TRACK",
+            "Your 10k on 2 Jul took 42:04 and the line asked for 42:04: right on it.",
         ),
     ],
 )

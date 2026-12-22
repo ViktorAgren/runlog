@@ -87,12 +87,12 @@ class Road:
     same_speed: tuple[SameSpeed, ...]
 
     @property
-    def behind_s(self) -> float | None:
-        """How far the last test was off the line; None until one is run."""
+    def behind_s(self) -> int | None:
+        """Whole seconds the last test was off the line; None until one is run."""
         last = self.past[-1]
         if last.needed_s is None:
             return None
-        return last.test.effort.seconds - last.needed_s
+        return round(last.test.effort.seconds) - round(last.needed_s)
 
     @property
     def standing(self) -> Standing:
@@ -216,11 +216,14 @@ def _last_test(road: Road) -> str:
             f"{line.distance_m / 1000:g} km. No test since then."
         )
     effort = last.test.effort
-    side = "behind" if behind_s > 0 else "ahead"
+    gap = "right on it"
+    if behind_s != 0:
+        side = "behind" if behind_s > 0 else "ahead"
+        gap = f"{format_race_time(abs(behind_s))} {side}"
     return (
         f"Your {effort.label} on {effort.when:%-d %b} took "
         f"{format_race_time(effort.seconds)} and the line asked for "
-        f"{format_race_time(last.needed_s)}: {format_race_time(abs(behind_s))} {side}."
+        f"{format_race_time(last.needed_s)}: {gap}."
     )
 
 
