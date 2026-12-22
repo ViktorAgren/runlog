@@ -412,34 +412,22 @@ def _stream(
     ]
 
 
-# A single per-point step faster than this (m/s, ~2:05/km) is a GPS teleport,
-# not running: no recreational distance run sustains it for even a second.
+# A per-point step faster than this (m/s, ~2:05/km) is a GPS jump, not running:
+# no recreational distance run sustains it for even a second.
 _MAX_STEP_SPEED_MPS = 8.0
+# Jumps may supply at most this share of an effort. Over 5 km that is 25 m, inside
+# a watch's normal error, so one position fix near the finish does not cost a whole
+# race. Over 1 km it is 5 m, less than any jump, so none can fake a short record.
+_MAX_JUMP_SHARE = 0.005
 
 
-def _clean_segments(
-    points: Sequence[tuple[int, float]],
-) -> list[Sequence[tuple[int, float]]]:
-    """Split a stream at GPS teleports (implausible per-point distance jumps).
-
-    A best-effort window that spans a jump would credit the athlete with
-    distance they never ran, inventing fake short-distance records; keeping
-    each contiguous clean stretch separate prevents that.
-    """
-    segments: list[Sequence[tuple[int, float]]] = []
-    segment: list[tuple[int, float]] = []
-    for i, point in enumerate(points):
-        if i > 0:
-            dt = point[0] - points[i - 1][0]
-            dd = point[1] - points[i - 1][1]
-            if dt > 0 and dd / dt > _MAX_STEP_SPEED_MPS:
-                if len(segment) > 1:
-                    segments.append(segment)
-                segment = []
-        segment.append(point)
-    if len(segment) > 1:
-        segments.append(segment)
-    return segments
+def _jumped_distance(points: Sequence[tuple[int, float]]) -> list[float]:
+    """Metres gained in GPS jumps, cumulative up to each point."""
+    jumped = [0.0]
+    for (t0, d0), (t1, d1) in itertools.pairwise(points):
+        is_jump = t1 > t0 and (d1 - d0) / (t1 - t0) > _MAX_STEP_SPEED_MPS
+        jumped.append(jumped[-1] + (d1 - d0 if is_jump else 0.0))
+    return jumped
 
 
 def best_effort_seconds(
@@ -447,21 +435,20 @@ def best_effort_seconds(
 ) -> float | None:
     """Fastest time to cover ``target_m`` in a run via a sliding window.
 
-    ``points`` are (offset_s, cumulative_distance_m) ordered by time. The
-    stream is split at GPS teleports first; within a clean segment every step
-    is a plausible running speed, so the fastest window is genuine — no fixed
-    pace floor is applied (a real 200 m sprint is faster than any whole-run
-    floor).
+    ``points`` are (offset_s, cumulative_distance_m) ordered by time. Every step
+    outside a GPS jump is a plausible running speed, so no fixed pace floor is
+    applied (a real 200 m sprint is faster than any whole-run floor).
     """
+    jumped = _jumped_distance(points)
     best: float | None = None
-    for segment in _clean_segments(points):
-        start = 0
-        for end in range(len(segment)):
-            while segment[end][1] - segment[start][1] >= target_m:
-                elapsed = segment[end][0] - segment[start][0]
-                if elapsed > 0 and (best is None or elapsed < best):
-                    best = float(elapsed)
-                start += 1
+    start = 0
+    for end, (offset, covered) in enumerate(points):
+        while covered - points[start][1] >= target_m:
+            elapsed = offset - points[start][0]
+            trusted = jumped[end] - jumped[start] <= _MAX_JUMP_SHARE * target_m
+            if trusted and elapsed > 0 and (best is None or elapsed < best):
+                best = float(elapsed)
+            start += 1
     return best
 
 

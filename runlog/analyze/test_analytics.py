@@ -157,6 +157,22 @@ def test_best_effort_seconds_ignores_mid_stream_teleport() -> None:
     assert seconds >= 60.0
 
 
+@pytest.mark.parametrize(
+    ("jump_m", "target_m", "expected"),
+    [
+        (24.0, 5000.0, 1245.0),  # within 0.5% of 5 km: ordinary GPS error
+        (26.0, 5000.0, None),  # over 0.5%: distance nobody can vouch for
+        (24.0, 1000.0, 250.0),  # the same jump would flatter a short effort
+    ],
+)
+def test_best_effort_seconds_admits_only_gps_sized_jumps(
+    jump_m: float, target_m: float, expected: float | None
+) -> None:
+    steady = [(t, float(t) * 4) for t in range(1245)]  # 4976 m at 4 m/s
+    points = [*steady, (1245, 4976.0 + jump_m)]
+    assert analytics.best_effort_seconds(points, target_m) == expected
+
+
 def _add_run_with_stream(
     conn: sqlite3.Connection, when: datetime, speed_mps: float, key: str
 ) -> None:
