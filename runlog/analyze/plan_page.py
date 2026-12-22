@@ -14,19 +14,19 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, assert_never
 
-from runlog.analyze import checkpoint_page, workout_card
+from runlog.analyze import analytics, checkpoint_page, workout_card
 from runlog.analyze.activities_view import activity_page
 from runlog.analyze.forecast import format_race_time
 from runlog.coach import progression
 from runlog.coach import projection as projections
-from runlog.plan import progress
+from runlog.plan import days_off, progress
 from runlog.plan.grading import RaceGrade, RepGrade, SteadyGrade
 from runlog.plan.revise import zone_of
 from runlog.plan.schedule import monday_of
 from runlog.plan.steps import read_blocks
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from datetime import date
 
     from runlog.analyze.analytics import PmcPoint
@@ -110,6 +110,9 @@ class SessionView:
     blocks: tuple[Block, ...]
     status: Status | None  # None on a rest day
     run: RunView | None
+    minutes: float | None
+    load: float | None  # what it adds, going by recent sessions of its kind
+    eased: SessionView | None = None  # a long run without its faster finish
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -123,6 +126,7 @@ class WeekView:
     hours: str
     is_outlined: bool  # its sessions aren't written yet
     days: tuple[SessionView | None, ...]  # Monday to Sunday
+    shape: str  # which of the page's tables fits it around days without running
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -165,6 +169,24 @@ class WhatIf:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class DaysOff:
+    """How each week fits around days without running, and what that does to load.
+
+    A table is read by the first weekday still ahead, then by the days that are out, as
+    the sum of 1 for Monday, 2 for Tuesday, 4 for Wednesday and so on. An entry has a
+    digit for every day of the week: the weekday its session was planned for, or a dot
+    for no run. An "e" at the end means the long run goes without its faster finish.
+    """
+
+    tables: Mapping[str, tuple[tuple[str, ...], ...]]
+    loads: Mapping[str, float]  # by day, where no session below has it
+    limit: float  # of the load ratio
+    memory_days: int  # how slowly fitness follows the load
+    fitness: float  # on race morning, if all goes as planned
+    race_eve: date
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class PlanPage:
     title: str
     race_day: date | None
@@ -175,6 +197,7 @@ class PlanPage:
     ladder: Ladder | None
     line: LineView | None
     what_if: WhatIf | None
+    days_off: DaysOff | None
 
     @property
     def runs(self) -> tuple[ActivityId, ...]:
@@ -432,6 +455,14 @@ def _speed_advice(
     return ""
 
 
+def _eased(
+    session: PlannedSession, schedule: PlanSchedule, coaching: Coaching
+) -> SessionView | None:
+    if session.finish is None:
+        return None
+    return _session_view(session.without_finish(), None, schedule, coaching)
+
+
 def _session_view(
     session: PlannedSession,
     review: SessionReview | None,
@@ -460,6 +491,75 @@ def _session_view(
         blocks=blocks,
         status=review.status if review else None,
         run=_run_view(review, needed_s) if review else None,
+        minutes=session.minutes,
+        load=None,
+        eased=_eased(session, schedule, coaching),
+    )
+
+
+def _roles(days: Iterable[SessionView | None]) -> tuple[days_off.Role | None, ...]:
+    return tuple(days_off.role_of(day.session) if day else None for day in days)
+
+
+def _runs_done(days: Sequence[SessionView | None]) -> dict[int, int]:
+    """The sessions a week's runs did, and the weekday each was run on.
+
+    A day shows one run. A second one that day goes to the free day closest to its own.
+    """
+    ran = sorted(
+        (abs(on - planned), planned, on)
+        for planned, day in enumerate(days)
+        if day is not None and day.run is not None
+        for on in [(day.run.moved_to or day.session.day).weekday()]
+    )
+    done: dict[int, int] = {}
+    for _, planned, on in ran:
+        nearby = sorted(days_off.WEEK, key=lambda n: abs(n - planned))
+        done[planned] = next(n for n in (on, *nearby) if n not in done.values())
+    return dict(sorted(done.items()))
+
+
+def _shape(days: Sequence[SessionView | None]) -> str:
+    """Weeks alike in this fit around a day without running in the same way."""
+    roles = ",".join(role or "-" for role in _roles(days))
+    done = "".join(f";{session}>{day}" for session, day in _runs_done(days).items())
+    return roles + done
+
+
+def _code(arranged: days_off.Arrangement) -> str:
+    digits = "".join("." if day is None else str(day) for day in arranged.days)
+    return digits + ("e" if arranged.is_long_run_easy else "")
+
+
+def _table(days: Sequence[SessionView | None]) -> tuple[tuple[str, ...], ...]:
+    roles, done = _roles(days), _runs_done(days)
+    sets = [[n for n in days_off.WEEK if mask >> n & 1] for mask in range(1 << 7)]
+    return tuple(
+        tuple(_code(days_off.arrange(roles, out, first, done)) for out in sets)
+        for first in days_off.WEEK
+    )
+
+
+def _days_off(
+    weeks: Sequence[WeekView], projection: Projection, through: date
+) -> DaysOff:
+    ahead = {
+        week.shape: week.days
+        for week in weeks
+        if week.monday + _WEEK > through and any(week.days)
+    }
+    written = {view.session.day for week in weeks for view in week.days if view}
+    others = [
+        *(day for day in projection.done if day.day > through - 4 * _WEEK),
+        *(day for day in projection.planned if day.day not in written),
+    ]
+    return DaysOff(
+        tables={shape: _table(days) for shape, days in ahead.items()},
+        loads={f"{day.day}": day.load for day in others},
+        limit=projections.RATIO_LIMIT,
+        memory_days=analytics.CTL_DAYS,
+        fitness=projection.race_morning.fitness,
+        race_eve=projection.race_morning.day,
     )
 
 
@@ -485,6 +585,7 @@ def _weeks(
                 hours=_hours(outlined.get(monday, written)),
                 is_outlined=monday in outlined,
                 days=days,
+                shape=_shape(days),
             )
         )
     return tuple(weeks)
@@ -610,16 +711,23 @@ def build_page(
         session.day: _session_view(session, by_day.get(session.day), schedule, coaching)
         for session in schedule.sessions
     }
+    if projection is not None:
+        loads = projections.session_loads(schedule, projection)
+        views = {
+            day: replace(view, load=loads.get(day, 0.0)) for day, view in views.items()
+        }
+    weeks = _weeks(schedule, views)
     return PlanPage(
         title=f"Road to {format_race_time(line.target_s)}" if line else "Training plan",
         race_day=schedule.race.day if schedule.race else None,
         through=through,
-        weeks=_weeks(schedule, views),
+        weeks=weeks,
         threads=workout_card.threads(schedule),
         before=workout_card.before(coaching.history),
         ladder=checkpoint_page.build(points, line, by_day) if points and line else None,
         line=_line_view(road) if road else None,
         what_if=_what_if(projection) if projection else None,
+        days_off=_days_off(weeks, projection, through) if projection else None,
     )
 
 

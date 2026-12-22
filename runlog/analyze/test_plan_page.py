@@ -12,6 +12,7 @@ import pytest
 from runlog.analyze import plan_page
 from runlog.analyze.plan_page import (
     Coaching,
+    DaysOff,
     LineView,
     Mark,
     PlanPage,
@@ -205,6 +206,8 @@ def test_build_page_puts_the_run_next_to_the_session_it_did() -> None:
             )
             * 3,
         ),
+        minutes=55.0,
+        load=None,
     )
     assert page.runs == (ActivityId(7),)
 
@@ -578,6 +581,127 @@ def test_build_page_offers_only_a_lost_week_when_it_is_too_late_to_add_load() ->
 def test_build_page_asks_no_what_if_in_race_week() -> None:
     race_week = replace(projected(LONGER_PLAN), race_day=date(2026, 6, 13), more=None)
     assert _what_if(race_week) is None
+
+
+def _trained_page(through: date = date(2026, 6, 7)) -> PlanPage:
+    """The page for the longer plan, after eight weeks like its first."""
+    schedule = parse_schedule(LONGER_PLAN, Path("p.md"), date(2026, 6, 1))
+    reviews = weekly.review_plan(schedule, (), through)
+    coaching = replace(_NO_COACHING, projection=projected(LONGER_PLAN))
+    return plan_page.build_page(schedule, reviews, through, coaching)
+
+
+def test_build_page_fits_every_kind_of_week_ahead_around_days_off() -> None:
+    page = _trained_page()
+    assert page.days_off is not None
+    tuesday, sunday = 1 << 1, 1 << 6
+    assert {
+        shape: (len(table), {len(row) for row in table}, table[0][0])
+        + (table[0][tuesday], table[2][tuesday], table[0][sunday])
+        for shape, table in page.days_off.tables.items()
+    } == {
+        # One run moved beats two; the long run goes a day early, after a rest.
+        "-,threshold,easy,easy,-,-,long": (
+            *(7, {128}, ".123..6"),
+            *("..231.6", "..231.6", ".123.6."),
+        ),
+        "-,threshold,easy,easy,-,-,test": (
+            *(7, {128}, ".123..6"),
+            *("..13..6", "..13..6", ".123.6."),
+        ),
+        "-,easy,-,-,-,-,race": (7, {128}, ".1....6", "......6", "......6", ".1....."),
+    }
+
+
+def test_build_page_fits_no_week_that_is_over_around_days_off() -> None:
+    page = _trained_page(through=date(2026, 6, 15))
+    assert page.days_off is not None
+    assert list(page.days_off.tables) == [
+        "-,threshold,easy,easy,-,-,test",
+        "-,easy,-,-,-,-,race",
+    ]
+
+
+def test_build_page_brings_the_loads_around_the_dated_sessions() -> None:
+    page = _trained_page()
+    assert page.days_off is not None
+    weekly_loads = ((1, 120.0), (2, 40.0), (3, 40.0), (6, 150.0))
+    mondays = [
+        date(2026, 5, 11) + timedelta(weeks=n) for n in (0, 1, 2, 3, 6, 7, 8, 9, 10)
+    ]
+    fitness = round(page.days_off.fitness, 2)
+    assert replace(page.days_off, tables={}, fitness=fitness) == DaysOff(
+        tables={},
+        loads={
+            f"{monday + timedelta(days=offset)}": load
+            for monday in mondays
+            for offset, load in weekly_loads
+        },
+        limit=1.3,
+        memory_days=42,
+        fitness=41.61,
+        race_eve=date(2026, 8, 1),
+    )
+    assert {
+        f"{view.session.day}": view.load
+        for week in page.weeks
+        for view in week.days
+        if view is not None
+    } == {
+        "2026-06-09": 120.0,
+        "2026-06-10": 40.0,
+        "2026-06-11": 40.0,
+        "2026-06-14": 150.0,
+        "2026-06-16": 120.0,
+        "2026-06-17": 40.0,
+        "2026-06-18": 40.0,
+        "2026-06-21": 200.0,
+        "2026-07-28": 40.0,
+        "2026-08-02": 0.0,
+    }
+
+
+def test_build_page_brings_the_long_run_without_its_faster_finish() -> None:
+    long_run = _view(_page(), date(2026, 7, 19))
+    assert long_run.eased is not None
+    assert [
+        (view.title, view.work, view.session.description, view.minutes)
+        for view in (long_run, long_run.eased)
+    ] == [
+        (
+            "Long",
+            "1:50 h, last 15 min faster",
+            "1:50; last 15 min @ Marathon 5:05–5:20/km",
+            110.0,
+        ),
+        ("Long", "1:50 h", "1:50", 110.0),
+    ]
+
+
+def test_build_page_tells_weeks_apart_by_the_runs_already_done() -> None:
+    page = _page(_threshold_run(date(2026, 7, 15)))
+    assert [week.shape for week in page.weeks] == [
+        "recovery,threshold,-,-,-,-,long;1>2",
+        "-,-,-,-,-,-,-",
+        "-,test,-,-,-,-,race",
+    ]
+
+
+def test_build_page_leaves_a_second_run_that_day_on_the_day_it_was_planned_for() -> (
+    None
+):
+    jog = replace(_detail(), day=date(2026, 7, 14), moving_s=2100, hard_pct=0.0)
+    page = _page(_threshold_run(date(2026, 7, 14)), jog)
+    monday = _view(page, date(2026, 7, 13))
+    assert monday.run is not None
+    assert (monday.run.moved_to, page.weeks[0].shape) == (
+        date(2026, 7, 14),
+        "recovery,threshold,-,-,-,-,long;0>0;1>1",
+    )
+
+
+def test_build_page_moves_no_runs_without_recent_training() -> None:
+    assert _page().days_off is None
 
 
 def _samples(

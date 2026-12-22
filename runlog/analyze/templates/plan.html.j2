@@ -90,6 +90,13 @@
   .how { margin: 6px 0 0; padding-left: 20px; font-size: 15px; }
   .how li { margin: 4px 0; }
   .zones { display: flex; gap: 2px; height: 14px; margin: 4px 0 6px; }
+  .chips { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
+  .chips button { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); font-size: 14px; font-weight: 600; }
+  .chips button:hover:enabled { background: var(--press); }
+  .chips button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--card); text-decoration: line-through; }
+  .chips button:disabled:not([aria-pressed=true]) { opacity: .38; }
+  .callout p { margin: 4px 0 0; }
+  .callout button { margin-top: 8px; }
   .zones i { border-radius: 3px; min-width: 3px; }
 
   .rung { display: grid; grid-template-columns: 16px 50px minmax(0, 1fr) 54px 54px; gap: 0 10px;
@@ -294,21 +301,8 @@
 <script>
 'use strict';
 const { page, traces } = JSON.parse(document.getElementById('data').textContent);
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+{% include "days_off.js.j2" %}
 
-/* Dates travel as "2026-07-14", which also sorts and compares as text. */
-const toDate = iso => new Date(`${iso}T12:00:00`);
-const toIso = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-  .map(part => String(part).padStart(2, '0')).join('-');
-const addDays = (iso, count) => {
-  const date = toDate(iso);
-  date.setDate(date.getDate() + count);
-  return toIso(date);
-};
-const shortDate = iso => `${toDate(iso).getDate()} ${MONTHS[toDate(iso).getMonth()]}`;
-const daysTo = iso => Math.round((toDate(iso) - toDate(today)) / 864e5);
-const longDate = iso => `${WEEKDAYS[(toDate(iso).getDay() + 6) % 7]} ${shortDate(iso)}`;
 const clock = seconds => {
   const total = Math.round(seconds), hours = Math.floor(total / 3600);
   const minutes = Math.floor(total % 3600 / 60), rest = String(total % 60).padStart(2, '0');
@@ -316,19 +310,68 @@ const clock = seconds => {
 };
 
 const today = toIso(new Date());
+const daysTo = iso => daysBetween(today, iso);
 const days = page.weeks.flatMap(week => week.days).filter(Boolean);
 const dayOf = new Map(days.map(day => [day.session.day, day]));
 const isHard = day => day.effort >= 4;
-const isWaiting = day => day.status === 'OPEN' && day.session.day > page.through && day.session.day <= today;
+const isWaiting = day => day.status === 'OPEN' && dateOf(day) > page.through && dateOf(day) <= today;
 const lastHard = days.findLast(day => day.run && isHard(day));
-const nextHard = days.find(day => day.session.day > today && isHard(day));
 /* Opens on this week: its last hard session once that is in, and until then on today. */
-const startOfWeek = addDays(today, -((toDate(today).getDay() + 6) % 7));
+const startOfWeek = addDays(today, -weekday(today));
 const toCome = days.find(day => day.session.day >= today && !day.session.is_rest);
 const isFresh = lastHard && lastHard.session.day >= startOfWeek;
 let picked = ((isFresh ? lastHard : toCome) || lastHard || days[0]).session.day;
 
 const byId = id => document.getElementById(id);
+
+/* ---- Days without running ---- */
+
+const STORE = 'runlog-days-off', out = new Set();
+try {
+  for (const iso of JSON.parse(localStorage.getItem(STORE)) || []) if (iso >= startOfWeek) out.add(iso);
+} catch { /* The page works without a memory too. */ }
+
+let arranged, placed;
+function rearrange() {
+  arranged = fitWeeks(page, today, out);
+  placed = new Map(arranged.flatMap(each => each.slots).filter(slot => slot.day).map(slot => [slot.day.session.day, slot]));
+}
+rearrange();
+
+/* The day a session is run on: its own, another, or none when it is skipped. */
+const slotOf = day => placed.get(day.session.day);
+const dateOf = day => slotOf(day)?.iso;
+const viewOf = iso => placed.get(iso)?.day || dayOf.get(iso);
+const nextHard = () => arranged.flatMap(each => each.slots).find(slot => slot.iso > today && slot.day && isHard(slot.day))?.day;
+
+function setOut(change) {
+  change();
+  try { localStorage.setItem(STORE, JSON.stringify([...out])); } catch { /* Kept until the page closes. */ }
+  rearrange();
+  drawAll();
+}
+
+function daysOutPart({ slots, canMove, change }) {
+  if (!canMove) return [];
+  const chips = slots.map(({ iso, isOut, isFixed }, index) => {
+    const chip = el('button', {
+      'aria-pressed': isOut, 'aria-label': `${longDate(iso)}, can’t run`,
+      onclick: () => setOut(() => { if (!out.delete(iso)) out.add(iso); }),
+    }, WEEKDAYS[index]);
+    chip.disabled = isFixed;
+    return chip;
+  });
+  const part = el('div', { class: 'part' },
+    el('h3', {}, 'Can’t run one of these days?'),
+    el('p', { class: 'note' }, 'Tap it and the week moves around it, with a day between the hard runs. Your next import recognises the moved runs by itself.'),
+    el('div', { class: 'chips' }, ...chips));
+  if (change) {
+    const back = el('button', { class: 'more', onclick: () => setOut(() => slots.forEach(({ iso }) => out.delete(iso))) }, 'Back to the plan');
+    part.append(el('div', { class: 'callout', role: 'status' }, el('b', {}, change.title), ...change.said.map(line => el('p', {}, line)),
+      ...(slots.some(({ iso }) => out.has(iso)) ? [back] : [])));
+  }
+  return [part];
+}
 
 function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -377,9 +420,9 @@ function chart(host, height, label) {
 /* Redraws buttons without losing the keyboard's place in them. */
 function replaceButtons(host, nodes) {
   const buttons = () => [...host.querySelectorAll('button')];
-  const at = buttons().indexOf(document.activeElement);
+  const at = buttons().indexOf(document.activeElement), label = document.activeElement.ariaLabel;
   host.replaceChildren(...nodes);
-  if (at >= 0) buttons()[at]?.focus({ preventScroll: true });
+  if (at >= 0) (label && buttons().find(button => button.ariaLabel === label) || buttons()[at])?.focus({ preventScroll: true });
 }
 
 /* A curve with a gap wherever there is no value. */
@@ -527,59 +570,68 @@ function dayMark(day) {
 
 function dayLabel(day) {
   const states = { DONE: ', done', MOVED: ', done on another day', MISSED: ', not run' };
-  return `${longDate(day.session.day)}, ${day.title}${states[day.status] || ''}`;
+  return `${longDate(dateOf(day) || day.session.day)}, ${day.title}${states[day.status] || ''}`;
 }
 
 function drawWeek() {
   const written = page.weeks.filter(week => week.days.some(Boolean));
   const at = written.findIndex(week => week.days.includes(dayOf.get(picked)));
-  const weekday = written[at].days.indexOf(dayOf.get(picked));
+  const column = weekday(picked);
   const arrow = (text, label, week) => {
     const button = el('button', { class: 'arrow', 'aria-label': label }, text);
     button.disabled = !week;
     const trains = day => day && !day.session.is_rest;
-    button.onclick = () => pick((trains(week.days[weekday]) ? week.days[weekday] : week.days.find(trains)).session.day);
+    button.onclick = () => pick((trains(week.days[column]) ? week.days[column] : week.days.find(trains)).session.day);
     return button;
   };
-  const week = written[at], sunday = addDays(week.monday, 6);
+  const week = written[at], sunday = addDays(week.monday, 6), now = arranged[page.weeks.indexOf(week)];
   replaceButtons(byId('week'), [
     el('div', { class: 'week-head' },
       el('div', {},
-        el('p', { class: 'when' }, `${shortDate(week.monday)} to ${shortDate(sunday)} · ${week.hours} h${week.monday <= today ? ` · ${week.done} of ${week.planned} done` : ''}`),
+        el('p', { class: 'when' }, `${shortDate(week.monday)} to ${shortDate(sunday)} · ${now.hours} h${week.monday <= today ? ` · ${week.done} of ${week.planned} done` : ''}`),
         el('h2', {}, `Week ${week.number} of ${page.weeks.length}`)),
       arrow('‹', 'Week before', written[at - 1]),
       arrow('›', 'Week after', written[at + 1])),
     ...(week.note ? [el('p', { class: 'purpose note' }, week.note)] : []),
     el('div', { class: 'part' },
       el('div', { class: 'row head' }, el('span'), el('span'), el('span'), el('span', { class: 'num' }, 'km/h'), el('span', { class: 'num' }, 'Heart rate')),
-      ...week.days.map((day, index) => weekRow(day, index, addDays(week.monday, index)))),
+      ...now.slots.map(weekRow)),
     ...(week.done ? [el('p', { class: 'caption' }, 'Bold is what you ran, grey is the plan. Heart rate is the highest in the reps on interval days, and the average on the others.')] : []),
+    ...daysOutPart(now),
   ]);
 }
 
-function weekRow(day, index, iso) {
+function weekRow(slot, index) {
+  const { iso, day, isOut, instead } = slot;
   const date = el('span', { class: 'day' }, WEEKDAYS[index], el('b', {}, toDate(iso).getDate()));
   const rests = !day || day.session.is_rest;
-  if (rests) return el('div', { class: 'row rest' }, date, el('span', { class: 'dot rest' }), el('span', {}, 'Rest'));
+  const why = isOut ? iso < today ? 'Not run' : 'Can’t run' : instead ? `Rest instead of the ${NOUNS[instead.kind]}` : 'Rest';
+  if (rests) return el('div', { class: 'row rest' }, date, el('span', { class: 'dot rest' }), el('span', { class: 'why' }, why));
+  const from = (iso === day.session.day ? '' : `, moved from ${WEEKDAYS[weekday(day.session.day)]}`);
+  const work = slot.isShorter && day ? insteadOf(slot) : day?.work;
   const { run } = day, number = (ran, planned) =>
     el('span', { class: `num${run ? '' : ' planned'}` }, run ? ran(run) : planned || '');
-  return el('button', { class: 'row', 'aria-pressed': iso === picked, 'aria-label': `${dayLabel(day)}, ${day.work}`, onclick: () => pick(iso, true) },
+  return el('button', { class: 'row', 'aria-pressed': day.session.day === picked, 'aria-label': `${dayLabel(day)}, ${work}${from}`, onclick: () => pick(day.session.day, true) },
     date,
     el('span', { class: `dot ${dayClass(day)}` }, dayMark(day)),
-    el('span', { class: 'what' }, el('b', {}, day.title), el('small', {}, day.work)),
+    el('span', { class: 'what' }, el('b', {}, day.title), el('small', {}, `${work}${from}`)),
     number(ran => ran.kmh, day.kmh),
     number(ran => ran.hr, day.hr));
 }
 
 function whenLine(day) {
+  const planned = day.session.day, on = dateOf(day);
+  if (!on) return `Skipped · planned for ${longDate(planned)}`;
   let what = '';
-  if (day.session.day === today) what = 'Today · ';
+  if (on === today) what = 'Today · ';
   else if (day === lastHard) what = 'Last hard session in your exports · ';
-  else if (day === nextHard) what = 'Next hard session · ';
-  return what + longDate(day.session.day);
+  else if (day === nextHard()) what = 'Next hard session · ';
+  return `${what}${longDate(on)}${on === planned ? '' : ` · moved from ${longDate(planned)}`}`;
 }
 
 function stateLine(day) {
+  const slot = slotOf(day);
+  if (slot?.isShorter) return `Run ${insteadOf(slot)}: you are coming back from days off.`;
   if (isWaiting(day)) return `Your exports end on ${longDate(page.through)}. What you ran here shows up after the next one.`;
   if (day.status === 'MISSED') return 'Not run.';
   if (day.status === 'OPEN' && day.session.day <= page.through) return 'Not run yet. There is still room for it this week.';
@@ -728,7 +780,7 @@ function speedTitle(day) {
 }
 
 function drawCard() {
-  const day = dayOf.get(picked), state = stateLine(day);
+  const day = viewOf(picked), state = stateLine(day);
   byId('card').replaceChildren(
     el('p', { class: 'when' }, whenLine(day)),
     el('h2', {}, day.title),
@@ -742,13 +794,15 @@ function drawCard() {
 
 /* ---- The checkpoints ---- */
 
+const dateOfRung = rung => placed.get(rung.day)?.iso || rung.day;
+
 function drawLadder() {
   const { ladder } = page, nextTest = ladder.rungs.find(rung => rung.is_test && rung.state === 'AHEAD');
   const lead = [];
   if (nextTest) {
-    const away = daysTo(nextTest.day), waiting = 'waiting for your next export';
+    const on = dateOfRung(nextTest), away = daysTo(on), waiting = 'waiting for your next export';
     const when = away < 0 ? waiting : { 0: 'today', 1: 'tomorrow' }[away] || `${away} days away`;
-    lead.push(`Next test: ${nextTest.what} on ${longDate(nextTest.day)}, ${when}.`);
+    lead.push(`Next test: ${nextTest.what} on ${longDate(on)}, ${when}.`);
     if (nextTest.has_threshold && nextTest.has_vo2) lead.push('You already train at the speeds that go with it.');
   }
   byId('ladder-lead').textContent = lead.join(' ');
@@ -767,7 +821,7 @@ function drawLadder() {
     const mark = { REACHED: 'reached', 'NOT REACHED': 'missed', AHEAD: isLast ? 'race' : '' }[rung.state];
     rows.push(el('button', { class: `rung${isLast ? ' last' : ''}${rung.is_test ? '' : ' minor'}`, onclick: () => { picked = rung.day; showPane('session'); } },
       el('span', { class: `mark ${mark}${rung.is_test ? '' : ' minor'}` }),
-      el('span', { class: 'date' }, shortDate(rung.day)),
+      el('span', { class: 'date' }, shortDate(dateOfRung(rung))),
       el('span', { class: 'what' }, el('b', {}, rung.what), el('small', {}, rung.note)),
       speed(rung.threshold, rung.has_threshold),
       speed(rung.vo2, rung.has_vo2)));
@@ -778,7 +832,7 @@ function drawLadder() {
 function drawDecision() {
   const { decision } = page.ladder, last = decision.results.length - 1;
   const result = decision.results[last - Number(byId('result').value)];
-  byId('decision-title').textContent = `What ${longDate(decision.day)} decides`;
+  byId('decision-title').textContent = `What ${longDate(dateOfRung(decision))} decides`;
   byId('result-text').textContent = result.time;
   byId('result').setAttribute('aria-valuetext', result.time);
   const tile = (name, value) => el('div', { class: 'tile' }, el('span', {}, name), el('b', {}, value));
@@ -793,11 +847,13 @@ function drawDecision() {
 
 function drawCalendar() {
   const cells = [el('span'), ...WEEKDAYS.map(name => el('span', { class: 'head' }, name[0])), el('span', { class: 'head hours' }, 'Hours')];
-  for (const week of page.weeks) {
+  for (const [index, week] of page.weeks.entries()) {
     if (week.phase) cells.push(el('div', { class: 'phase' }, week.phase));
     cells.push(el('span', { class: 'monday' }, shortDate(week.monday)));
-    for (const day of week.days) {
-      if (!day) cells.push(el('span', { class: week.is_outlined ? 'cell unwritten' : 'cell' }));
+    for (const { iso, day, isOut, instead, isShorter, minutes } of arranged[index].slots) {
+      if (isOut) cells.push(el('span', { class: 'cell rest', 'aria-label': `${longDate(iso)}, ${iso < today ? 'not run' : 'can’t run'}` }, '×'));
+      else if (!day && (instead || arranged[index].isChanged)) cells.push(el('span', { class: 'cell rest', 'aria-label': `${longDate(iso)}, Rest` }, '·'));
+      else if (!day) cells.push(el('span', { class: week.is_outlined ? 'cell unwritten' : 'cell' }));
       else if (day.session.is_rest) cells.push(el('span', { class: 'cell rest', 'aria-label': dayLabel(day) }, '·'));
       else {
         cells.push(el('button', {
@@ -805,12 +861,13 @@ function drawCalendar() {
           'aria-pressed': day.session.day === picked,
           'aria-label': dayLabel(day),
           onclick: () => { picked = day.session.day; showPane('session'); },
-        }, dayMark(day) || day.length));
+        }, dayMark(day) || (isShorter ? minutes : day.length)));
       }
     }
-    cells.push(el('span', { class: 'hours' }, week.hours));
+    cells.push(el('span', { class: 'hours' }, arranged[index].hours));
   }
   replaceButtons(byId('calendar'), cells);
+  drawCalendarLegend();
 }
 
 function drawCalendarLegend() {
@@ -820,7 +877,8 @@ function drawCalendarLegend() {
     ...efforts.map((name, index) => entry(`effort-${index + 1}`, name)),
     ...(page.weeks.some(week => week.is_outlined) ? [entry('unwritten', 'Not written yet')] : []),
     ...(days.some(isWaiting) ? [entry('waiting effort-4', 'Waiting for your next export')] : []),
-    ...(days.some(day => day.status === 'MISSED') ? [el('span', {}, '– Not run')] : []));
+    ...(days.some(day => day.status === 'MISSED') ? [el('span', {}, '– Not run')] : []),
+    ...(arranged.some(({ slots }) => slots.some(slot => slot.isOut)) ? [el('span', {}, '× No run that day')] : []));
 }
 
 /* ---- Lines over time ---- */
@@ -967,7 +1025,6 @@ if (page.race_day && page.race_day >= today) {
   byId('countdown').append(el('b', {}, left), left === 1 ? ' day left' : ' days left');
 }
 byId('through').textContent = longDate(page.through);
-drawCalendarLegend();
 if (page.what_if) {
   byId('lost-week').append(...page.what_if.lost_weeks.map(monday =>
     el('option', {}, monday ? `Week of ${shortDate(monday)}` : 'None')));
