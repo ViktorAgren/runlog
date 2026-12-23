@@ -121,11 +121,12 @@ def test_build_measures_each_distance_and_each_test_on_its_own(
     ] == [(3000.0, 738.0, [-73.2, 48.0]), (5000.0, 1230.0, [80.0])]
 
 
+@pytest.mark.parametrize("walk", [(), ((60, 60),)], ids=["alone", "between walks"])
 def test_build_lets_a_recording_that_stops_short_finish(
-    conn: sqlite3.Connection,
+    conn: sqlite3.Connection, walk: tuple[tuple[int, int], ...]
 ) -> None:
     # 2,990 m in 718 s is 3 km in 720.4 s, so there is a point at 720 s and at the end.
-    _run_test(conn, date(2026, 6, 1), [(718, 2990)], hr=None)
+    _run_test(conn, date(2026, 6, 1), [*walk, (718, 2990), *walk], hr=None)
     (chase,) = _chases(conn, _road(conn))
     (short,) = chase.chasers
     assert short.was_all_out is None

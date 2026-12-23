@@ -71,9 +71,11 @@ def records_timeline(
             for s in streams.full_stream(conn, run.activity_id)
         ]
         for kind, target in _EFFORT_DISTANCES:
-            effort = analytics.best_effort_seconds(stream, target)
-            if effort is None:
+            seconds = analytics.best_effort_seconds(stream, target)
+            if seconds is None:
                 continue
+            # Runs at the same belt speed differ by hundredths, which is no record.
+            effort = round(seconds)
             year_key = (kind, year)
             new_all_time = kind not in best_effort or effort < best_effort[kind]
             new_year = (

@@ -460,6 +460,8 @@ _MAX_JUMP_SHARE = 0.005
 # A distance run on its own can end a little short: 10 km on a belt may log 9,994 m.
 # With at most this share missing it still counts, at the pace it was run.
 _MAX_SHORT_SHARE = 0.005
+# Anything slower than this share of an effort's speed is the walk into or out of it.
+_WALKING_SHARE = 0.5
 
 
 def _jumped_distance(points: Sequence[tuple[int, float]]) -> list[float]:
@@ -499,22 +501,48 @@ def effort_stretch(
 ) -> tuple[int, int] | None:
     """Where a run's fastest effort over a distance starts and ends.
 
-    One that stops a few metres short still counts.
+    One recorded a few metres short still counts, without the walk around it.
     """
-    return _fastest_stretch(points, distance_m) or _fastest_stretch(
-        points, (1 - _MAX_SHORT_SHARE) * distance_m
-    )
+    shortest_m = (1 - _MAX_SHORT_SHARE) * distance_m
+    stretch = _fastest_stretch(points, distance_m)
+    if stretch is None:
+        return _fastest_stretch(points, shortest_m)
+    return _without_walk(points, stretch, shortest_m)
+
+
+def _without_walk(
+    points: Sequence[tuple[int, float]], stretch: tuple[int, int], shortest_m: float
+) -> tuple[int, int]:
+    """The stretch without the walk at either end, as long as enough is left."""
+    start, end = stretch
+    (start_s, start_m), (end_s, end_m) = points[start], points[end]
+    walking_mps = _WALKING_SHARE * (end_m - start_m) / (end_s - start_s)
+
+    def is_walked(step: int) -> bool:
+        (from_s, from_m), (to_s, to_m) = points[step], points[step + 1]
+        return to_m - from_m <= walking_mps * (to_s - from_s)
+
+    while is_walked(start) and points[end][1] - points[start + 1][1] >= shortest_m:
+        start += 1
+    while is_walked(end - 1) and points[end - 1][1] - points[start][1] >= shortest_m:
+        end -= 1
+    return start, end
+
+
+def _seconds_for(
+    distance_m: float, points: Sequence[tuple[int, float]], stretch: tuple[int, int]
+) -> float:
+    """What the distance itself took, as a stretch rarely ends right at it."""
+    (start_s, start_m), (end_s, end_m) = (points[at] for at in stretch)
+    return (end_s - start_s) * distance_m / (end_m - start_m)
 
 
 def best_effort_seconds(
     points: Sequence[tuple[int, float]], target_m: float
 ) -> float | None:
     """Fastest time to cover ``target_m`` anywhere in a run."""
-    stretch = _fastest_stretch(points, target_m)
-    if stretch is None:
-        return None
-    start, end = stretch
-    return float(points[end][0] - points[start][0])
+    stretch = effort_stretch(points, target_m)
+    return _seconds_for(target_m, points, stretch) if stretch else None
 
 
 @dataclass(frozen=True)
@@ -552,11 +580,10 @@ def best_effort_records(
             stretch = effort_stretch(points, target)
             if stretch is None:
                 continue
-            start, end = stretch
-            covered = points[end][1] - points[start][1]
-            seconds = (points[end][0] - points[start][0]) * max(1.0, target / covered)
+            seconds = _seconds_for(target, points, stretch)
             if label in best and seconds >= best[label].seconds:
                 continue
+            start, end = stretch
             beats = [
                 bpm
                 for _o, _d, hr, _v in stream[start : end + 1]

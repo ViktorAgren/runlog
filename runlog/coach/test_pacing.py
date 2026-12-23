@@ -74,15 +74,15 @@ def test_checks_sit_where_races_of_that_length_do(
 def _add_test(
     conn: sqlite3.Connection, day: date, distance_m: int, hr: tuple[int, int] | None
 ) -> None:
-    """A kilometre of jogging, then a test at 4 m/s with heart rate rising once."""
-    jog_s, total_s = 400, 400 + distance_m // 4
+    """A walk, then a test at 4 m/s with heart rate rising once."""
+    walk_s, total_s = 400, 400 + distance_m // 4
 
     def beats(at_s: int) -> float | None:
         if hr is None:
             return None
-        if at_s < jog_s:
+        if at_s < walk_s:
             return 120.0
-        return float(hr[0] if at_s < (jog_s + total_s) / 2 else hr[1])
+        return float(hr[0] if at_s < (walk_s + total_s) / 2 else hr[1])
 
     store.store_record(
         conn,
@@ -92,13 +92,13 @@ def _add_test(
                 source_id=SourceId(day.isoformat()),
                 sport_type="Run",
                 start_time_utc=datetime(day.year, day.month, day.day, tzinfo=UTC),
-                distance_m=float(1000 + distance_m),
+                distance_m=float(walk_s + distance_m),
                 moving_s=total_s,
             ),
             stream=tuple(
                 StreamPoint(
                     offset_s=t,
-                    distance_m=2.5 * t if t < jog_s else 1000.0 + 4.0 * (t - jog_s),
+                    distance_m=float(t if t < walk_s else walk_s + 4 * (t - walk_s)),
                     hr=beats(t),
                 )
                 for t in range(total_s + 1)
@@ -155,6 +155,18 @@ def test_build_lays_the_last_shorter_test_next_to_a_race(
         50,
         [170, 170, 175, 180, 180],
     )
+
+
+def test_build_draws_heart_rate_up_to_the_finish_of_a_short_recording(
+    conn: sqlite3.Connection,
+) -> None:
+    # 9,952 m in 2,488 s is 10 km in 2,500 s.
+    _add_test(conn, date(2026, 6, 1), 9952, hr=(170, 180))
+    built = pacing.build(conn, _road(conn), hr_max=200.0)
+    assert built is not None and built.earlier is not None
+    points = dict(built.earlier.hr)
+    assert (built.earlier.seconds, len(points)) == (2500.0, 100)
+    assert (points[5.0], points[10.0]) == (175, 180)
 
 
 def test_build_prefers_a_test_over_the_same_distance(
