@@ -30,6 +30,7 @@ from runlog.coach.progression import NextSpeed
 from runlog.coach.projection import Projection, TrainingDay
 from runlog.coach.rep_sessions import RepSession
 from runlog.coach.test_projection import LONGER_PLAN, projected
+from runlog.coach.then_and_now import Earlier, Repeat, ThenAndNow
 from runlog.coach.weekly import SessionReview, WeekReview
 from runlog.domain import ActivityId
 from runlog.plan.grading import (
@@ -70,7 +71,13 @@ def _schedule() -> PlanSchedule:
 
 
 _NO_COACHING = Coaching(
-    road=None, projection=None, checkpoints=None, speeds=(), history=(), pacing=None
+    road=None,
+    projection=None,
+    checkpoints=None,
+    speeds=(),
+    history=(),
+    pacing=None,
+    then_and_now=None,
 )
 
 
@@ -406,6 +413,40 @@ def test_build_page_brings_the_history_and_the_checkpoints() -> None:
         [rung.what for rung in page.ladder.rungs],
         page.threads,
     ) == (["3 × 8 min"], "12.6", ["5 km in 19:51", "10 km in 41:00"], {})
+
+
+def test_build_page_compares_workouts_with_the_speeds_of_race_day() -> None:
+    road = build_road()
+    points = checkpoints.build(_schedule(), road, [], [], [])
+    then = RepSession(
+        day=date(2026, 7, 7),
+        activity_id=ActivityId(3),
+        thread="Threshold",
+        count=3,
+        rep_s=480.0,
+        pace_s=300.0,
+        peak_hr=171.0,
+        is_indoor=True,
+        is_timed=True,
+        beats=(),
+    )
+    repeat = Repeat(
+        thread="Threshold",
+        now=replace(then, day=date(2026, 7, 14)),
+        earlier=(Earlier(ran=then, compared=(), bpm_change=None),),
+    )
+    page = _page(
+        coaching=replace(
+            _NO_COACHING,
+            road=road,
+            checkpoints=points,
+            then_and_now=ThenAndNow(chases=(), repeats=(repeat,)),
+        )
+    )
+    assert page.progress is not None
+    assert [
+        (each.kind, each.now.day, each.needed_kmh) for each in page.progress.repeats
+    ] == [("Threshold", date(2026, 7, 14), "13.9")]
 
 
 def test_build_page_holds_a_test_and_the_race_against_the_line() -> None:

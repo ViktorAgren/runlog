@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, assert_never
 
-from runlog.analyze import analytics, checkpoint_page, workout_card
+from runlog.analyze import analytics, checkpoint_page, progress_page, workout_card
 from runlog.analyze.activities_view import activity_page
 from runlog.analyze.forecast import format_race_time
 from runlog.coach import progression
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
     from runlog.analyze.analytics import PmcPoint
     from runlog.analyze.checkpoint_page import Ladder
+    from runlog.analyze.progress_page import ProgressView
     from runlog.analyze.streams import StreamSample
     from runlog.analyze.workout_card import Before, Compared, Guide, Kind, ThreadStep
     from runlog.coach.checkpoints import Checkpoints
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     from runlog.coach.projection import MoreLoad, Projection, RatioPeak
     from runlog.coach.rep_sessions import RepSession
     from runlog.coach.road import Line, Road
+    from runlog.coach.then_and_now import ThenAndNow
     from runlog.coach.weekly import SessionReview, Status, WeekReview
     from runlog.domain import ActivityId
     from runlog.plan.grading import SessionGrade
@@ -70,6 +72,7 @@ class Coaching:
     speeds: tuple[NextSpeed, ...]
     history: tuple[RepSession, ...]
     pacing: Pacing | None
+    then_and_now: ThenAndNow | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -197,6 +200,7 @@ class PlanPage:
     threads: Mapping[Kind, tuple[ThreadStep, ...]]
     before: tuple[Before, ...]
     ladder: Ladder | None
+    progress: ProgressView | None
     line: LineView | None
     what_if: WhatIf | None
     days_off: DaysOff | None
@@ -709,6 +713,7 @@ def build_page(
     }
     road, projection = coaching.road, coaching.projection
     line, points = road.line if road else None, coaching.checkpoints
+    compared = coaching.then_and_now
     views = {
         session.day: _session_view(session, by_day.get(session.day), schedule, coaching)
         for session in schedule.sessions
@@ -729,6 +734,11 @@ def build_page(
         ladder=(
             checkpoint_page.build(points, line, by_day, coaching.pacing)
             if points and line
+            else None
+        ),
+        progress=(
+            progress_page.build(compared, road, points.every[-1].belts, schedule)
+            if compared and road and points
             else None
         ),
         line=_line_view(road) if road else None,

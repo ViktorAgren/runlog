@@ -429,6 +429,7 @@ def test_before_lists_what_was_run_newest_first() -> None:
     history = [
         _ran(2, "VO2", 207.0, is_timed=False),
         _ran(3, "Threshold", 641.0, is_timed=False),
+        _ran(4, "Threshold", 257.0, is_timed=False),
         _ran(7, "VO2", 71.0),
         _ran(9, "VO2", 91.4),
         _ran(10, None, 60.0),
@@ -446,6 +447,7 @@ def test_before_lists_what_was_run_newest_first() -> None:
         row(14, "Threshold", "5 × 8 min", "181"),
         row(9, "VO2", "5 × 90 s", "–"),
         row(7, "VO2", "5 × 70 s", "181"),
+        row(4, "Threshold", "5 × 1 km", "181"),
         row(3, "Threshold", "5 × 2.5 km", "181"),
         row(2, "VO2", "5 × 800 m", "181"),
     )
