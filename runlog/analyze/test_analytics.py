@@ -167,6 +167,23 @@ def test_daily_trimp_skips_a_run_without_hr_when_nothing_recent_compares() -> No
     ]
 
 
+@pytest.mark.parametrize(
+    ("distance_m", "expected"),
+    [
+        (400.0, (2, 4)),  # the fast part in the middle
+        (1000.0, (0, 5)),
+        (1004.0, (0, 5)),  # 4 m short of it
+        (1006.0, None),
+    ],
+)
+def test_effort_stretch_finds_the_fastest_part_or_one_a_little_short(
+    distance_m: float, expected: tuple[int, int] | None
+) -> None:
+    points = [(0, 0.0), (100, 200.0), (200, 400.0), (250, 600.0), (300, 800.0)]
+    run = [*points, (400, 1000.0)]
+    assert analytics.effort_stretch(run, distance_m) == expected
+
+
 def test_best_effort_seconds_sliding_window() -> None:
     # 1 m/s for 100 s covering 100 m: fastest 50 m takes 50 s.
     points = [(t, float(t)) for t in range(0, 101)]

@@ -494,6 +494,18 @@ def _fastest_stretch(
     return best
 
 
+def effort_stretch(
+    points: Sequence[tuple[int, float]], distance_m: float
+) -> tuple[int, int] | None:
+    """Where a run's fastest effort over a distance starts and ends.
+
+    One that stops a few metres short still counts.
+    """
+    return _fastest_stretch(points, distance_m) or _fastest_stretch(
+        points, (1 - _MAX_SHORT_SHARE) * distance_m
+    )
+
+
 def best_effort_seconds(
     points: Sequence[tuple[int, float]], target_m: float
 ) -> float | None:
@@ -537,9 +549,7 @@ def best_effort_records(
         stream = _stream(conn, run.activity_id)
         points = [(o, d) for o, d, _hr, _v in stream]
         for label, target in distances:
-            stretch = _fastest_stretch(points, target) or _fastest_stretch(
-                points, (1 - _MAX_SHORT_SHARE) * target
-            )
+            stretch = effort_stretch(points, target)
             if stretch is None:
                 continue
             start, end = stretch
