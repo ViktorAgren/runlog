@@ -325,7 +325,9 @@ def test_decision_has_no_heart_rate_without_races_to_compare_with() -> None:
     ("belts", "ahead_s", "expected"),
     [
         ((13.0, 14.6), 10, "It raises your VO2 speed."),
+        ((13.0, 14.4), 10, "It confirms your training speeds."),
         ((13.0, 14.4), 0, "It confirms your training speeds."),
+        ((13.0, 14.4), -4, "It confirms your training speeds."),
         (
             (13.0, 14.4),
             -10,
@@ -356,7 +358,9 @@ def test_decision_says_what_happens_to_the_training_speeds(
         ahead_s=ahead_s,
     )
     stakes = replace(
-        points.stakes, in_use=Belts(threshold=13.0, vo2=14.4), results=(result,)
+        points.stakes,
+        in_use=Belts(threshold=13.0, vo2=14.4),
+        results=(result, replace(result, ahead_s=6)),
     )
     decision = _ladder(replace(points, stakes=stakes)).decision
     assert decision is not None

@@ -171,7 +171,7 @@ def _rung(
     )
 
 
-def _speeds_sentence(result: Result, in_use: Belts) -> str:
+def _speeds_sentence(result: Result, in_use: Belts, is_asked: bool) -> str:
     changes = {
         "threshold": result.belts.threshold - in_use.threshold,
         "VO2": result.belts.vo2 - in_use.vo2,
@@ -186,7 +186,8 @@ def _speeds_sentence(result: Result, in_use: Belts) -> str:
         )
     if faster:
         return f"It raises your {' and '.join(faster)} {speeds}."
-    if result.ahead_s < 0:
+    # What the line asks for falls between two results, seconds from the nearest.
+    if result.ahead_s < 0 and not is_asked:
         return "Your training speeds stay: a slow test alone never lowers them."
     return "It confirms your training speeds."
 
@@ -207,7 +208,7 @@ def _start(belt: Belt) -> str:
     return f"First {opening} at {belt.opening_kmh:.1f} km/h, then {belt.kmh:.1f}."
 
 
-def _result(result: Result, stakes: Stakes, line: Line) -> ResultView:
+def _result(result: Result, stakes: Stakes, line: Line, is_asked: bool) -> ResultView:
     against = "On the line"
     if result.ahead_s:
         side = "ahead" if result.ahead_s > 0 else "behind"
@@ -221,7 +222,10 @@ def _result(result: Result, stakes: Stakes, line: Line) -> ResultView:
         speeds=f"{result.belts.threshold:.1f} / {result.belts.vo2:.1f}",
         after=format_race_time(result.worth_s if is_last else result.next_needed_s),
         meaning=" ".join(
-            [_speeds_sentence(result, stakes.in_use), _left(result, line, weeks)]
+            [
+                _speeds_sentence(result, stakes.in_use, is_asked),
+                _left(result, line, weeks),
+            ]
         ),
     )
 
@@ -260,6 +264,7 @@ def _heart_rate(pacing: Pacing) -> HeartRateView:
 
 def _decision(stakes: Stakes, line: Line, pacing: Pacing | None) -> Decision:
     after, results = stakes.after, stakes.results
+    asked = min(range(len(results)), key=lambda n: abs(results[n].ahead_s))
     return Decision(
         day=stakes.test.day,
         distance=_km(stakes.test.distance_m),
@@ -271,8 +276,11 @@ def _decision(stakes: Stakes, line: Line, pacing: Pacing | None) -> Decision:
             else f"Then {_km(after.distance_m)} on {after.day:%-d %b}"
         ),
         speeds_from=stakes.first_day,
-        results=tuple(_result(result, stakes, line) for result in results),
-        asked=min(range(len(results)), key=lambda n: abs(results[n].ahead_s)),
+        results=tuple(
+            _result(result, stakes, line, is_asked=n == asked)
+            for n, result in enumerate(results)
+        ),
+        asked=asked,
     )
 
 
