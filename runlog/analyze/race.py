@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from runlog.analyze.analytics import EffortRecord
     from runlog.analyze.cs import CsModel
     from runlog.analyze.metrics import Run
+    from runlog.domain import ActivityId
 
 # Riegel's exponent fit to world records; the athlete's own value usually differs.
 _GENERIC_EXPONENT = 1.06
@@ -174,6 +175,7 @@ class RaceTest:
     effort: EffortRecord  # the run's best effort, by what it was worth
     vdot: float
     indoor: bool = False
+    activity_id: ActivityId | None = None  # None for a test that wasn't run
 
 
 def select_tests(bests: Sequence[RaceTest]) -> list[RaceTest]:
@@ -196,7 +198,12 @@ def race_tests(conn: sqlite3.Connection, runs: Sequence[Run]) -> list[RaceTest]:
     bests: list[RaceTest] = []
     for run in sorted(runs, key=lambda r: r.start):
         scored = [
-            RaceTest(effort=effort, vdot=value, indoor=run.is_indoor)
+            RaceTest(
+                effort=effort,
+                vdot=value,
+                indoor=run.is_indoor,
+                activity_id=run.activity_id,
+            )
             for effort in analytics.best_effort_records(conn, [run])
             if effort.seconds >= _MIN_VDOT_SECONDS
             and (value := vdot(effort.distance_m, effort.seconds)) is not None

@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from runlog.analyze.streams import StreamSample
     from runlog.analyze.workout_card import Before, Compared, Guide, Kind, ThreadStep
     from runlog.coach.checkpoints import Checkpoints
+    from runlog.coach.pacing import Pacing
     from runlog.coach.progression import NextSpeed
     from runlog.coach.projection import MoreLoad, Projection, RatioPeak
     from runlog.coach.rep_sessions import RepSession
@@ -68,6 +69,7 @@ class Coaching:
     checkpoints: Checkpoints | None
     speeds: tuple[NextSpeed, ...]
     history: tuple[RepSession, ...]
+    pacing: Pacing | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -724,7 +726,11 @@ def build_page(
         weeks=weeks,
         threads=workout_card.threads(schedule),
         before=workout_card.before(coaching.history),
-        ladder=checkpoint_page.build(points, line, by_day) if points and line else None,
+        ladder=(
+            checkpoint_page.build(points, line, by_day, coaching.pacing)
+            if points and line
+            else None
+        ),
         line=_line_view(road) if road else None,
         what_if=_what_if(projection) if projection else None,
         days_off=_days_off(weeks, projection, through) if projection else None,

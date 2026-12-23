@@ -95,10 +95,11 @@ instead and prints status; add `--report` to regenerate the report.
   A plan also gets a page of its own, `plan.html`: the week at a glance, and for every
   session what it is for, how to run it, its treadmill speeds and the run that did it
   next to what was planned. It lists the checkpoints on the way to the goal with the
-  training speeds that go with each, what any result in the next test would change, and
-  what more training or a week lost to illness would do to fitness and form on race
-  morning. Tap a day you can't run, and the week moves around it: a day between the hard
-  runs, easy running first to go, and the load ratio kept under its limit.
+  training speeds that go with each, how to run the next test (the treadmill speeds for a
+  finishing time, and the heart rates to change them at), what any result in it would
+  change, and what more training or a week lost to illness would do to fitness and form on
+  race morning. Tap a day you can't run, and the week moves around it: a day between the
+  hard runs, easy running first to go, and the load ratio kept under its limit.
   `--since DATE` limits the window, `--weeks N` the summary length,
   `--min-distance KM` drops aborted starts, and `--hr-max BPM` overrides the
   configured max.

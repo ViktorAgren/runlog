@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from runlog.analyze import analytics, metrics, report, summary
@@ -374,6 +374,60 @@ def test_report_run_opens_on_the_road_to_the_plans_race(tmp_path: Path) -> None:
         '<a class="tab" href="plan.html">Plan</a>' in html,
         "Road to 41:00 &rarr;" in result.index_html.read_text(),
     ) == ("plan.html", True, True, True)
+
+
+def test_report_run_holds_the_next_test_against_the_last_one(tmp_path: Path) -> None:
+    today = datetime.now().date()
+    ran, began = today - timedelta(days=10), today - timedelta(days=7)
+    db_path = tmp_path / "runlog.db"
+    conn = store.connect(db_path)
+    store.init_db(conn)
+    store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("test"),
+                sport_type="Run",
+                start_time_utc=datetime(ran.year, ran.month, ran.day, 7, tzinfo=UTC),
+                distance_m=5000.0,
+                moving_s=1250,
+                avg_pace_s_per_km=250.0,
+            ),
+            stream=tuple(
+                StreamPoint(offset_s=t, distance_m=4.0 * t, hr=170.0)
+                for t in range(1251)
+            ),
+        ),
+    )
+    conn.close()
+    checkpoint, race = today + timedelta(days=10), today + timedelta(days=40)
+    plan = parse_schedule(
+        f"# Plan {began}\n"
+        "| Threshold | 4:40–4:50/km | 12.4–12.9 km/h · set 12.6 | 165–175 |\n"
+        "| Interval (VO2) | 4:10–4:20/km | 13.8–14.4 km/h · set 14.1 | 175–185 |\n"
+        f"| {began:%b %-d} | {began:%a} | Easy | 6:00-6:30/km | ≤150 | 40 min |\n"
+        f"| {checkpoint:%b %-d} | {checkpoint:%a} | 10k CHECKPOINT | by feel | max | "
+        "WU 15 min → 10 km |\n"
+        f"| {race - timedelta(days=5):%b %-d} | {race - timedelta(days=5):%a} | "
+        "Threshold | 4:40–4:50/km | 165–175 | 3×[8 min T · 90 s jog] |\n"
+        f"| {race:%b %-d} | {race:%a} | 10k RACE | 4:06/km | max | go |\n",
+        Path("plan.md"),
+        began,
+    )
+
+    result = report.run(db_path, tmp_path / "out", schedule=plan, hr_max=190.0)
+
+    assert result.plan_html is not None
+    embedded = result.plan_html.read_text().split('id="data">')[1]
+    page = json.loads(embedded.split("</script>")[0])["page"]
+    heart_rate = page["ladder"]["decision"]["heart_rate"]
+    assert (
+        heart_rate["checks"]["faster_below"],
+        heart_rate["hr_max"],
+        heart_rate["earlier"]["what"],
+        len(heart_rate["earlier"]["hr"]),
+    ) == (177, 190, "5 km in 20:50", 50)
 
 
 def test_report_run_shows_what_was_run_on_the_plans_page(tmp_path: Path) -> None:

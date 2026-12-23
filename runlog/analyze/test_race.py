@@ -68,9 +68,14 @@ def test_race_tests_scores_each_run_by_its_best_effort(tmp_path: Path) -> None:
                 ),
             ),
         )
-    tests = race.race_tests(conn, metrics.canonical_run_activities(conn))
-    assert [(t.effort, round(t.vdot, 2)) for t in tests] == [
-        (EffortRecord("5k", 5000.0, 1250.0, date(2026, 6, 1)), 47.48)
+    runs = metrics.canonical_run_activities(conn)
+    tests = race.race_tests(conn, runs)
+    assert [(t.effort, round(t.vdot, 2), t.activity_id) for t in tests] == [
+        (
+            EffortRecord("5k", 5000.0, 1250.0, date(2026, 6, 1)),
+            47.48,
+            min(runs, key=lambda run: run.start).activity_id,
+        )
     ]
 
 

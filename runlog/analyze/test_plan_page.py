@@ -70,7 +70,7 @@ def _schedule() -> PlanSchedule:
 
 
 _NO_COACHING = Coaching(
-    road=None, projection=None, checkpoints=None, speeds=(), history=()
+    road=None, projection=None, checkpoints=None, speeds=(), history=(), pacing=None
 )
 
 
