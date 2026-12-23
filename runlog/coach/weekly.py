@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 Status = Literal["DONE", "MOVED", "MISSED", "OPEN"]
 
 # Interval sessions from this long before the plan are still worth comparing with.
-_BEFORE_THE_PLAN = timedelta(weeks=8)
+_BEFORE_THE_PLAN = timedelta(weeks=52)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

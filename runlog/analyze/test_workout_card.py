@@ -417,6 +417,8 @@ def _ran(day: int, thread: Thread | None, rep_s: float) -> RepSession:
         rep_s=rep_s,
         pace_s=255.0,
         peak_hr=None if day == 9 else 180.6,
+        is_indoor=True,
+        beats=(),
     )
 
 

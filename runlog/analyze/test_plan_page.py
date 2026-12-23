@@ -390,6 +390,8 @@ def test_build_page_brings_the_history_and_the_checkpoints() -> None:
         rep_s=480.0,
         pace_s=285.0,
         peak_hr=171.0,
+        is_indoor=True,
+        beats=(),
     )
     road = build_road()
     points = checkpoints.build(schedule, road, [ran], [], [])
