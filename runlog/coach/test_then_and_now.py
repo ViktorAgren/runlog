@@ -167,6 +167,7 @@ def _ran(
         pace_s=270.0,
         peak_hr=171.0,
         is_indoor=True,
+        is_timed=True,
         beats=tuple(map(tuple, beats)),
     )
 

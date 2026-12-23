@@ -61,6 +61,7 @@ def _history(plan: PlanSchedule, runs: Sequence[WorkoutDetail]) -> list[RepSessi
                 pace_s=pace_s,
                 peak_hr=reps[0].max_hr,
                 is_indoor=True,
+                is_timed=True,
                 beats=(),
             )
         )

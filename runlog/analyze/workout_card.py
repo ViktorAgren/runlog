@@ -395,19 +395,28 @@ def threads(schedule: PlanSchedule) -> dict[Kind, tuple[ThreadStep, ...]]:
     return {kind: tuple(steps) for kind, steps in found.items() if len(steps) > 1}
 
 
+def reps_said(ran: RepSession) -> str:
+    """How many reps, and how long they were, by time or by distance."""
+    if not ran.is_timed:
+        metres = round(1000 * ran.rep_s / ran.pace_s, -2)
+        size = f"{metres:.0f} m" if metres < 1000 else f"{metres / 1000:g} km"
+        return f"{ran.count} × {size}"
+    # Laps are stopped by hand, a second or two off the planned length.
+    step_s = 10 if ran.rep_s < 120 else 30
+    return f"{ran.count} × {length(round(ran.rep_s / step_s) * step_s)}"
+
+
 def before(history: Sequence[RepSession]) -> tuple[Before, ...]:
     """The interval sessions that were run, newest first."""
     rows = []
     for ran in reversed(history):
         if ran.thread is None:
             continue
-        # Laps are stopped by hand, a second or two off the planned length.
-        step_s = 10 if ran.rep_s < 120 else 30
         rows.append(
             Before(
                 day=ran.day,
                 kind=ran.thread,
-                what=f"{ran.count} × {length(round(ran.rep_s / step_s) * step_s)}",
+                what=reps_said(ran),
                 kmh=f"{ran.kmh:.1f}",
                 peak_hr=f"{ran.peak_hr:.0f}" if ran.peak_hr is not None else "–",
             )

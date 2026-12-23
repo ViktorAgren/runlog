@@ -58,6 +58,7 @@ class RepSession:
     pace_s: float
     peak_hr: float | None  # None when it wasn't really recorded
     is_indoor: bool
+    is_timed: bool  # the reps ended on time, not at a distance
     beats: tuple[tuple[Beat, ...], ...]  # by rep, empty when it wasn't recorded
 
     @property
@@ -220,6 +221,7 @@ def load(
                 pace_s=pace_s,
                 peak_hr=peak,
                 is_indoor=run.is_indoor,
+                is_timed=run.is_indoor or run.activity_id in planned,
                 beats=beats(laps, stream) if peak is not None else (),
             )
         )

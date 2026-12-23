@@ -206,6 +206,7 @@ def test_load_reads_the_interval_sessions_since_a_day() -> None:
             pace_s=300.0,
             peak_hr=172.0,
             is_indoor=True,
+            is_timed=True,
             beats=(tuple((n * 10, round(150 + 22 * n / 47)) for n in range(48)),) * 3,
         ),
         RepSession(
@@ -217,10 +218,28 @@ def test_load_reads_the_interval_sessions_since_a_day() -> None:
             pace_s=250.0,
             peak_hr=None,
             is_indoor=False,
+            is_timed=False,
             beats=(),
         ),
     )
     assert [round(session.kmh, 1) for session in found] == [12.0, 14.4]
+
+
+@pytest.mark.parametrize(
+    ("is_indoor", "is_planned", "is_timed"),
+    [(True, False, True), (False, True, True), (False, False, False)],
+)
+def test_load_knows_reps_are_timed_on_a_belt_and_in_the_plan(
+    is_indoor: bool, is_planned: bool, is_timed: bool
+) -> None:
+    conn = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(conn)
+    plan, laps = _schedule(), [(600, 1700.0), *[(480, 1600.0), (90, 200.0)] * 3]
+    _save(conn, date(2026, 7, 14), laps, [], is_indoor=is_indoor)
+    (run,) = metrics.canonical_run_activities(conn)
+    planned = {run.activity_id: plan.sessions[0]} if is_planned else {}
+    (found,) = rep_sessions.load(conn, [run], plan, planned, since=date(2026, 7, 13))
+    assert (found.is_indoor, found.is_timed) == (is_indoor, is_timed)
 
 
 @pytest.mark.parametrize(
