@@ -298,7 +298,7 @@ def test_render_catalog_lists_every_run_linking_to_its_page(tmp_path: Path) -> N
 
 
 _NO_COACHING = Coaching(
-    road=None, projection=None, checkpoints=None, speeds=(), history=()
+    road=None, projection=None, checkpoints=None, speeds=(), history=(), pacing=None
 )
 
 
@@ -341,6 +341,7 @@ def test_render_plan_leaves_out_what_there_is_nothing_to_show_for(
         checkpoints=points,
         speeds=(),
         history=(),
+        pacing=None,
     )
     no_test_left = replace(coaching, checkpoints=replace(points, stakes=None))
     pages = [

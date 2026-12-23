@@ -155,6 +155,7 @@
   svg { display: block; max-width: 100%; overflow: visible; touch-action: pan-y; }
   svg text { fill: var(--sub); font: 12px var(--body); font-variant-numeric: tabular-nums; }
   svg text.value { fill: var(--ink); font: 600 16px var(--num); }
+  svg text.halo { paint-order: stroke; stroke: var(--card); stroke-width: 4px; }
   svg .grid { stroke: var(--line); }
   svg .cursor { stroke: var(--ink); visibility: hidden; }
   svg .curve { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
@@ -263,6 +264,7 @@
         </div>
         <div class="tiles" id="result-tiles"></div>
         <p class="note" id="result-meaning"></p>
+        <div class="part" id="pacing"></div>
       </article>
       {% endif %}
     </section>
@@ -690,18 +692,20 @@ function planPart(day) {
     part.append(table(['Planned', 'Time', 'km/h', 'min/km'],
       day.blocks.flatMap(block => block.steps.map((step, index) => stepRow(block, step, index)))));
   }
+  const nextTest = page.ladder?.decision, isNextTest = nextTest?.day === session.day;
   if (day.guide && !day.run && day.guide.how.length) {
-    const { how, rpe } = day.guide;
+    const { rpe } = day.guide;
+    const how = isNextTest && nextTest.heart_rate ? testSteps(nextTest, nextTest.asked) : day.guide.how;
     part.append(
       el('h3', { class: 'part' }, 'How to run it'),
       ...(rpe ? [el('p', { class: 'note' }, `Effort ${rpe} out of 10.`)] : []),
       el('ul', { class: 'how' }, ...how.map(line => el('li', {}, line))));
   }
-  if (page.ladder?.decision?.day === session.day) {
+  if (isNextTest) {
     part.append(el('button', { class: 'more', onclick: () => {
       showPane('checkpoints');
       byId('decision-title').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } }, 'What each result would mean'));
+    } }, 'Other finishing times, and what they’d mean'));
   }
   const words = [['Pace', session.pace_text], ['Heart rate', session.hr_text], ['Session', session.description]];
   part.append(el('dl', {}, ...words
@@ -833,9 +837,81 @@ function drawLadder() {
   replaceButtons(byId('ladder'), rows);
 }
 
+/* ---- Running the next test ---- */
+
+const testSteps = ({ results, heart_rate }, index) => [results[index].start, ...(heart_rate ? heart_rate.rules : [])];
+
+/* Where heart rate says to go faster or slower, with an earlier test drawn in. */
+function drawChecks(host, { km, heart_rate: { checks, earlier } }) {
+  const { at_km, faster_below, slower_from, last_part_km } = checks;
+  const height = 190, left = 34, right = 6, top = 8, bottom = height - 22;
+  const low = faster_below - 29, high = slower_from + 9;
+  const drawn = earlier ? `, next to your ${earlier.what} on ${shortDate(earlier.day)}` : '';
+  const { svg, width } = chart(host, height, `Faster with heart rate under ${faster_below}, slower from ${slower_from}${drawn}`);
+  const x = at => left + at / km * (width - left - right);
+  const y = bpm => top + (high - bpm) / (high - low) * (bottom - top);
+  const box = (from, to, upper, lower, look) => svgEl('rect', { x: x(from), y: y(upper), width: x(to) - x(from), height: y(lower) - y(upper), ...look });
+  const words = (text, across, down, anchor = 'middle', look = '') => svgEl('text', { x: across, y: down, 'text-anchor': anchor, class: look }, text);
+  svg.append(
+    box(0, last_part_km, slower_from, faster_below, { fill: 'var(--sub)', 'fill-opacity': .2 }),
+    box(last_part_km, km, high, low, { fill: 'var(--plan)', 'fill-opacity': .12 }));
+  for (const tick of ticks(low, high, [10], 5)) {
+    svg.append(
+      svgEl('line', { x1: left, x2: width - right, y1: y(tick), y2: y(tick), class: 'grid' }),
+      words(tick, 0, y(tick) + 4, 'start'));
+  }
+  for (const at of at_km) {
+    svg.append(
+      svgEl('line', { x1: x(at), x2: x(at), y1: top, y2: bottom, stroke: 'var(--sub)', 'stroke-dasharray': '3 4' }),
+      words(at, x(at), height - 5));
+  }
+  const inLastPart = x((last_part_km + km) / 2);
+  svg.append(
+    words('0', left, height - 5, 'start'),
+    words(last_part_km, x(last_part_km), height - 5),
+    words(`${km} km`, width - right, height - 5, 'end'),
+    words('Slower', left + 5, y(slower_from) - 6, 'start', 'halo'),
+    words('Stay', left + 5, y((slower_from + faster_below) / 2) + 4, 'start'),
+    words('Faster', left + 5, y(faster_below) + 14, 'start', 'halo'),
+    words('All you', inLastPart, bottom - 24),
+    words('have', inLastPart, bottom - 9));
+  if (!earlier) return;
+  const points = earlier.hr.filter(([, bpm]) => bpm >= low);
+  if (!points.length) return;
+  const [end, last] = points.at(-1), labelEnd = x(Math.min(end, last_part_km)) - 4;
+  const overLabel = points.filter(([at]) => x(at) > labelEnd - 90 && x(at) <= labelEnd).map(([, bpm]) => bpm);
+  svg.append(
+    svgEl('path', { d: curve(points, x, y), class: 'curve', stroke: 'var(--plan)' }),
+    svgEl('circle', { cx: x(end), cy: y(last), r: 4, fill: 'var(--plan)' }),
+    svgEl('text', { x: labelEnd, y: y(Math.min(last, ...overLabel)) + 20, class: 'value halo', 'text-anchor': 'end' }, `You, ${shortDate(earlier.day)}`));
+  const cursor = svg.appendChild(svgEl('line', { y1: top, y2: bottom, class: 'cursor' }));
+  onHover(svg, (event, across) => {
+    const [at, bpm] = points.reduce((best, each) => Math.abs(x(each[0]) - across) < Math.abs(x(best[0]) - across) ? each : best);
+    cursor.setAttribute('x1', x(at));
+    cursor.setAttribute('x2', x(at));
+    cursor.style.visibility = 'visible';
+    showTip(event, [`${at} km into your ${earlier.what}`, `${bpm} bpm`]);
+  }, () => { cursor.style.visibility = ''; });
+}
+
+function drawPacing(decision, index) {
+  const { distance, heart_rate, results } = decision, host = byId('pacing');
+  host.replaceChildren(
+    el('h3', {}, `How to run ${distance} in ${results[index].time}`),
+    el('ol', { class: 'how' }, ...testSteps(decision, index).map(step => el('li', {}, step))));
+  if (!heart_rate) return;
+  const { checks, earlier, hr_max, spread_bpm } = heart_rate;
+  host.append(el('p', { class: 'caption' }, 'Heart rate by kilometre'));
+  drawChecks(host.appendChild(el('div')), decision);
+  if (earlier?.note) host.append(el('p', { class: 'callout' }, earlier.note));
+  host.append(el('p', { class: 'caption' }, `${checks.faster_below} and ${checks.slower_from} come from `,
+    el('a', { href: 'https://doi.org/10.1371/journal.pone.0002943' }, 'a study of runners in 5 and 10 km races'),
+    `, at your maximum of ${hr_max}. Most of them were within ${spread_bpm} beats of the average.`));
+}
+
 function drawDecision() {
-  const { decision } = page.ladder, last = decision.results.length - 1;
-  const result = decision.results[last - Number(byId('result').value)];
+  const { decision } = page.ladder;
+  const index = decision.results.length - 1 - Number(byId('result').value), result = decision.results[index];
   byId('decision-title').textContent = `What ${longDate(dateOfRung(decision))} decides`;
   byId('result-text').textContent = result.time;
   byId('result').setAttribute('aria-valuetext', result.time);
@@ -845,6 +921,7 @@ function drawDecision() {
     tile(`Threshold / VO2 from ${shortDate(decision.speeds_from)}`, result.speeds),
     tile(decision.after, result.after));
   byId('result-meaning').textContent = result.meaning;
+  drawPacing(decision, index);
 }
 
 /* ---- The whole plan ---- */

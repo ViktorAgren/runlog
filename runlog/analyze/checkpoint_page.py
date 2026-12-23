@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal, assert_never
 
 from runlog.analyze import workout_card
 from runlog.analyze.forecast import format_race_time
+from runlog.coach import pacing as pacings
 from runlog.coach.checkpoints import PaceCheck, TimeCheck
 from runlog.plan.grading import RaceGrade, RepGrade
 
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from datetime import date
 
     from runlog.coach.checkpoints import Belts, Checkpoint, Checkpoints, Result, Stakes
+    from runlog.coach.pacing import Belt, Checks, EarlierTest, Pacing
     from runlog.coach.rep_sessions import RepSession
     from runlog.coach.road import Line
     from runlog.coach.weekly import SessionReview
@@ -44,6 +46,7 @@ class Rung:
 class ResultView:
     """What one result in the next test means."""
 
+    start: str  # the speeds that get there
     time: str
     against: str
     speeds: str  # threshold and VO2 from then on
@@ -52,11 +55,34 @@ class ResultView:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class EarlierView:
+    """Heart rate in a test that was run."""
+
+    day: date
+    what: str
+    hr: tuple[tuple[float, int], ...]  # by kilometre
+    note: str  # empty when it was run as hard as a race
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HeartRateView:
+    """When heart rate says to change speed in the next test."""
+
+    checks: Checks
+    rules: tuple[str, ...]
+    hr_max: int
+    spread_bpm: int
+    earlier: EarlierView | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Decision:
     """The next test, with a range of results to try."""
 
     day: date
     distance: str
+    km: float
+    heart_rate: HeartRateView | None
     after: str  # what the last number on each result is
     speeds_from: date
     results: tuple[ResultView, ...]
@@ -175,6 +201,12 @@ def _left(result: Result, line: Line, weeks: float) -> str:
     )
 
 
+def _start(belt: Belt) -> str:
+    metres = round(1000 * belt.opening_km)
+    opening = "kilometre" if metres == 1000 else f"{metres} m"
+    return f"First {opening} at {belt.opening_kmh:.1f} km/h, then {belt.kmh:.1f}."
+
+
 def _result(result: Result, stakes: Stakes, line: Line) -> ResultView:
     against = "On the line"
     if result.ahead_s:
@@ -183,6 +215,7 @@ def _result(result: Result, stakes: Stakes, line: Line) -> ResultView:
     weeks = (line.race_day - stakes.test.day).days / 7
     is_last = stakes.after.day == line.race_day
     return ResultView(
+        start=_start(pacings.belt(stakes.test.distance_m, result.seconds)),
         time=format_race_time(result.seconds),
         against=against,
         speeds=f"{result.belts.threshold:.1f} / {result.belts.vo2:.1f}",
@@ -193,11 +226,45 @@ def _result(result: Result, stakes: Stakes, line: Line) -> ResultView:
     )
 
 
-def _decision(stakes: Stakes, line: Line) -> Decision:
+def _rules(checks: Checks) -> tuple[str, ...]:
+    *most, last = (f"{km:g}" for km in checks.at_km)
+    return (
+        f"At {', '.join(most)} and {last} km, look at your heart rate. Under "
+        f"{checks.faster_below}: up {pacings.STEP_KMH:g}, if your legs agree. "
+        f"{checks.slower_from} or more: down {pacings.STEP_KMH:g}.",
+        f"From {checks.last_part_km:g} km, as fast as you can hold.",
+    )
+
+
+def _earlier(test: EarlierTest) -> EarlierView:
+    what = f"{_km(test.distance_m)} in {format_race_time(test.seconds)}"
+    note = (
+        f"Your {what} on {test.day:%-d %b} averaged {test.average_hr} bpm. Runners who "
+        f"race that distance average {test.raced_hr} at your maximum, so you had more "
+        "to give."
+    )
+    return EarlierView(
+        day=test.day, what=what, hr=test.hr, note=note if test.was_easier else ""
+    )
+
+
+def _heart_rate(pacing: Pacing) -> HeartRateView:
+    return HeartRateView(
+        checks=pacing.checks,
+        rules=_rules(pacing.checks),
+        hr_max=round(pacing.hr_max),
+        spread_bpm=pacing.spread_bpm,
+        earlier=_earlier(pacing.earlier) if pacing.earlier else None,
+    )
+
+
+def _decision(stakes: Stakes, line: Line, pacing: Pacing | None) -> Decision:
     after, results = stakes.after, stakes.results
     return Decision(
         day=stakes.test.day,
         distance=_km(stakes.test.distance_m),
+        km=stakes.test.distance_m / 1000,
+        heart_rate=_heart_rate(pacing) if pacing else None,
         after=(
             f"Worth over {_km(line.distance_m)}"
             if after.day == line.race_day
@@ -214,7 +281,10 @@ def _kmh(ran: RepSession | None) -> float:
 
 
 def build(
-    checkpoints: Checkpoints, line: Line, reviews: Mapping[date, SessionReview]
+    checkpoints: Checkpoints,
+    line: Line,
+    reviews: Mapping[date, SessionReview],
+    pacing: Pacing | None,
 ) -> Ladder:
     """The checkpoints as rungs, from the test the line starts at to the race."""
     start = line.start.effort
@@ -241,5 +311,7 @@ def build(
             )
             for check in checkpoints.every
         ),
-        decision=_decision(checkpoints.stakes, line) if checkpoints.stakes else None,
+        decision=(
+            _decision(checkpoints.stakes, line, pacing) if checkpoints.stakes else None
+        ),
     )

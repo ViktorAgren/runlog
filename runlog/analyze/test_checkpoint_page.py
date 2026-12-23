@@ -9,23 +9,49 @@ from datetime import date
 import pytest
 
 from runlog.analyze import checkpoint_page
-from runlog.analyze.checkpoint_page import Ladder, ResultView, Rung, State
+from runlog.analyze.checkpoint_page import (
+    EarlierView,
+    HeartRateView,
+    Ladder,
+    ResultView,
+    Rung,
+    State,
+)
 from runlog.analyze.test_road_page import build_road
 from runlog.coach.checkpoints import Belts, Checkpoints, TimeCheck
+from runlog.coach.pacing import Checks, EarlierTest, Pacing
 from runlog.coach.test_checkpoints import _CHECKPOINT, _RACE, _TRIAL, _build, _ran
 from runlog.coach.weekly import SessionReview, Status
 from runlog.plan.grading import RaceGrade, RepGrade, SessionGrade
 from runlog.plan.test_grading import _detail
 
 _HISTORY = [_ran(9, "VO2"), _ran(16, "Threshold")]
+_EARLIER = EarlierTest(
+    day=date(2026, 6, 1),
+    distance_m=5000.0,
+    seconds=1250.0,
+    average_hr=170,
+    raced_hr=179,
+    was_easier=True,
+    hr=((2.5, 168), (5.0, 175)),
+)
+_PACING = Pacing(
+    checks=Checks(
+        at_km=(3.0, 5.0, 7.0), faster_below=177, slower_from=181, last_part_km=8.0
+    ),
+    hr_max=190.0,
+    spread_bpm=4,
+    earlier=_EARLIER,
+)
 
 
 def _ladder(
     points: Checkpoints | None = None,
     reviews: Mapping[date, SessionReview] | None = None,
+    pacing: Pacing | None = None,
 ) -> Ladder:
     points = points or _build(_CHECKPOINT, _TRIAL, _RACE, history=_HISTORY)
-    return checkpoint_page.build(points, build_road().line, reviews or {})
+    return checkpoint_page.build(points, build_road().line, reviews or {}, pacing)
 
 
 def _rung(
@@ -188,6 +214,7 @@ def test_decision_shows_what_each_result_means() -> None:
         12,
         [
             ResultView(
+                start="First kilometre at 14.8 km/h, then 15.1.",
                 time="40:00",
                 against="2:04 ahead",
                 speeds="14.2 / 15.8",
@@ -196,6 +223,7 @@ def test_decision_shows_what_each_result_means() -> None:
                 "already.",
             ),
             ResultView(
+                start="First kilometre at 14.1 km/h, then 14.4.",
                 time="42:00",
                 against="0:04 ahead",
                 speeds="13.6 / 15.1",
@@ -204,6 +232,7 @@ def test_decision_shows_what_each_result_means() -> None:
                 "in 4 weeks, about 14 s a week.",
             ),
             ResultView(
+                start="First kilometre at 13.4 km/h, then 13.7.",
                 time="44:00",
                 against="1:56 behind",
                 speeds="13.0 / 14.4",
@@ -221,16 +250,75 @@ def test_decision_of_the_last_test_is_what_it_is_worth_in_the_race() -> None:
     assert (
         decision.distance,
         decision.after,
-        [(r.time, r.against, r.after) for r in decision.results[::12]],
+        [(r.time, r.start, r.against, r.after) for r in decision.results[::12]],
     ) == (
         "5 km",
         "Worth over 10 km",
         [
-            ("19:00", "1:00 ahead", "39:24"),
-            ("20:00", "On the line", "41:28"),
-            ("21:00", "1:00 behind", "43:32"),
+            (
+                "19:00",
+                "First 500 m at 15.6 km/h, then 15.9.",
+                "1:00 ahead",
+                "39:24",
+            ),
+            (
+                "20:00",
+                "First 500 m at 14.8 km/h, then 15.1.",
+                "On the line",
+                "41:28",
+            ),
+            (
+                "21:00",
+                "First 500 m at 14.1 km/h, then 14.4.",
+                "1:00 behind",
+                "43:32",
+            ),
         ],
     )
+
+
+def test_decision_says_when_heart_rate_changes_the_speed() -> None:
+    decision = _ladder(pacing=_PACING).decision
+    assert decision is not None
+    assert (decision.km, decision.heart_rate) == (
+        10.0,
+        HeartRateView(
+            checks=_PACING.checks,
+            rules=(
+                "At 3, 5 and 7 km, look at your heart rate. Under 177: up 0.2, if your "
+                "legs agree. 181 or more: down 0.2.",
+                "From 8 km, as fast as you can hold.",
+            ),
+            hr_max=190,
+            spread_bpm=4,
+            earlier=EarlierView(
+                day=date(2026, 6, 1),
+                what="5 km in 20:50",
+                hr=((2.5, 168), (5.0, 175)),
+                note="Your 5 km in 20:50 on 1 Jun averaged 170 bpm. Runners who race "
+                "that distance average 179 at your maximum, so you had more to give.",
+            ),
+        ),
+    )
+
+
+def test_decision_says_nothing_about_a_test_run_as_hard_as_a_race() -> None:
+    raced = replace(_EARLIER, average_hr=178, was_easier=False)
+    decision = _ladder(pacing=replace(_PACING, earlier=raced)).decision
+    assert decision is not None and decision.heart_rate is not None
+    assert decision.heart_rate.earlier is not None
+    assert decision.heart_rate.earlier.note == ""
+
+
+def test_decision_draws_no_earlier_test_without_one() -> None:
+    decision = _ladder(pacing=replace(_PACING, earlier=None)).decision
+    assert decision is not None and decision.heart_rate is not None
+    assert decision.heart_rate.earlier is None
+
+
+def test_decision_has_no_heart_rate_without_races_to_compare_with() -> None:
+    decision = _ladder().decision
+    assert decision is not None and decision.heart_rate is None
 
 
 @pytest.mark.parametrize(
