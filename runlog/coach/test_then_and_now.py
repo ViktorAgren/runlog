@@ -230,8 +230,8 @@ def _rep(*parts: tuple[int, int]) -> tuple[Beat, ...]:
     ("now", "then", "compared", "bpm_change"),
     [
         pytest.param(
-            [_rep((180, 150), (60, 171))],
-            [_rep((180, 165), (60, 174))],
+            [_rep((180, 150), (10, 165), (50, 171))],
+            [_rep((180, 165), (60, 173))],
             *([(180, 240)], -3.0),
             id="only the last minute counts",
         ),
