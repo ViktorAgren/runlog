@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
@@ -184,6 +185,58 @@ def test_effort_stretch_finds_the_fastest_part_or_one_a_little_short(
     assert analytics.effort_stretch(run, distance_m) == expected
 
 
+def _recording(*parts: tuple[int, int, int]) -> list[tuple[int, float]]:
+    """Points from how many steps there were of so many seconds and metres."""
+    steps = [
+        (seconds, metres) for count, seconds, metres in parts for _ in range(count)
+    ]
+    at_s = itertools.accumulate((seconds for seconds, _metres in steps), initial=0)
+    covered_m = itertools.accumulate((metres for _s, metres in steps), initial=0)
+    return [(at, float(metres)) for at, metres in zip(at_s, covered_m, strict=True)]
+
+
+_WALK, _RUN = (10, 2, 2), (249, 2, 8)  # 20 m, and 1,992 m at 4 m/s
+
+
+@pytest.mark.parametrize(
+    ("parts", "expected"),
+    [
+        pytest.param([_WALK, _RUN], (10, 259), id="a walk before"),
+        pytest.param([_RUN, _WALK], (0, 249), id="a walk after"),
+        pytest.param(
+            [(8, 2, 2), (1, 0, 0), (2, 2, 2), _RUN],
+            (11, 260),
+            id="a walk with a point recorded twice",
+        ),
+        pytest.param([_WALK, (248, 2, 8)], (7, 258), id="at most 10 m may be missing"),
+        pytest.param([(248, 2, 8), _WALK], (0, 251), id="nor more than 10 m after it"),
+        pytest.param([(10, 2, 5), _RUN], (8, 259), id="running, only slower"),
+        pytest.param(
+            [(125, 2, 8), (10, 2, 0), (125, 2, 8)], (0, 260), id="a stop on the way"
+        ),
+    ],
+)
+def test_effort_stretch_leaves_out_the_walk_around_two_kilometres(
+    parts: list[tuple[int, int, int]], expected: tuple[int, int]
+) -> None:
+    assert analytics.effort_stretch(_recording(*parts), 2000.0) == expected
+
+
+@pytest.mark.parametrize(
+    ("parts", "target_m", "expected"),
+    [
+        pytest.param([_RUN], 1500.0, 375.0, id="no point at the finish"),
+        pytest.param([_RUN], 2000.0, 500.0, id="a few metres short"),
+        pytest.param([_WALK, _RUN, _WALK], 2000.0, 500.0, id="short, then a walk"),
+        pytest.param([(248, 2, 8)], 2000.0, None, id="too short"),
+    ],
+)
+def test_best_effort_seconds_times_exactly_the_distance(
+    parts: list[tuple[int, int, int]], target_m: float, expected: float | None
+) -> None:
+    assert analytics.best_effort_seconds(_recording(*parts), target_m) == expected
+
+
 def test_best_effort_seconds_sliding_window() -> None:
     # 1 m/s for 100 s covering 100 m: fastest 50 m takes 50 s.
     points = [(t, float(t)) for t in range(0, 101)]
@@ -218,7 +271,8 @@ def test_best_effort_seconds_ignores_mid_stream_teleport() -> None:
     ("jump_m", "target_m", "expected"),
     [
         (24.0, 5000.0, 1245.0),  # within 0.5% of 5 km: ordinary GPS error
-        (26.0, 5000.0, None),  # over 0.5%: distance nobody can vouch for
+        (26.0, 5000.0, 1250.0),  # over 0.5%: only the 4,976 m before it count
+        (36.0, 5010.0, None),  # and those are too short for this
         (24.0, 1000.0, 250.0),  # the same jump would flatter a short effort
     ],
 )
@@ -284,6 +338,16 @@ def test_best_effort_records_uses_continuous_segments() -> None:
     }
     assert records["1k"] == (200.0, 200.0, date(2026, 6, 1))
     assert records["2k"] == (400.0, 200.0, date(2026, 6, 1))
+
+
+def test_best_effort_records_times_exactly_the_distance() -> None:
+    conn = store.connect(":memory:")  # type: ignore[arg-type]
+    store.init_db(conn)
+    # At 3 m/s there are points at 999 and 1,002 m.
+    _add_run_with_stream(conn, datetime(2026, 6, 1, 7, tzinfo=UTC), 3.0, "even")
+    runs = metrics.canonical_run_activities(conn)
+    (record,) = analytics.best_effort_records(conn, runs, [("1k", 1000.0)])
+    assert round(record.seconds, 3) == 333.333
 
 
 def test_best_effort_records_averages_heart_rate_inside_the_effort() -> None:

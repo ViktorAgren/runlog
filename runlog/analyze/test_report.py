@@ -418,7 +418,7 @@ def test_report_run_holds_the_next_test_against_the_last_one(tmp_path: Path) -> 
 
     result = report.run(db_path, tmp_path / "out", schedule=plan, hr_max=190.0)
 
-    assert result.plan_html is not None
+    assert result.plan_html is not None and result.report_html is not None
     embedded = result.plan_html.read_text().split('id="data">')[1]
     page = json.loads(embedded.split("</script>")[0])["page"]
     heart_rate = page["ladder"]["decision"]["heart_rate"]
@@ -427,7 +427,8 @@ def test_report_run_holds_the_next_test_against_the_last_one(tmp_path: Path) -> 
         heart_rate["hr_max"],
         heart_rate["earlier"]["what"],
         len(heart_rate["earlier"]["hr"]),
-    ) == (177, 190, "5 km in 20:50", 50)
+        "worth 5k 20:50 · 10k 43:12" in result.report_html.read_text(),
+    ) == (177, 190, "5 km in 20:50", 50, True)
 
 
 def test_report_run_shows_what_was_run_on_the_plans_page(tmp_path: Path) -> None:

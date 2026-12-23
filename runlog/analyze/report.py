@@ -901,7 +901,7 @@ def _run(
             )
         )
     vdot_points = [
-        (test.effort.when, round(test.vdot, 1)) for test in race.race_tests(conn, runs)
+        (test.effort.when, test.vdot) for test in race.race_tests(conn, runs)
     ]
     if vdot_points:
         trend_series.append(("VDOT trend", "training", "/30d", vdot_points))

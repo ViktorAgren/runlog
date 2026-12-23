@@ -123,17 +123,20 @@ def checks(distance_m: float, hr_max: float) -> Checks | None:
     )
 
 
-def _hr_by_km(stretch: Sequence[StreamSample]) -> tuple[tuple[float, int], ...]:
+def _hr_by_km(
+    stretch: Sequence[StreamSample], distance_m: float
+) -> tuple[tuple[float, int], ...]:
     """Heart rate every 100 m, averaged over the 200 m around it."""
-    first = stretch[0].distance_m
-    covered = round(stretch[-1].distance_m - first)
+    first, last = stretch[0].distance_m, stretch[-1].distance_m
+    # A recording can end a few metres off the distance.
+    each_m = distance_m / (last - first)
     points = []
-    for metres in range(_POINT_EVERY_M, covered + 1, _POINT_EVERY_M):
+    for metres in range(_POINT_EVERY_M, round(distance_m) + 1, _POINT_EVERY_M):
         beats = [
             sample.hr
             for sample in stretch
             if sample.hr is not None
-            and abs(sample.distance_m - first - metres) <= _POINT_EVERY_M
+            and abs((sample.distance_m - first) * each_m - metres) <= _POINT_EVERY_M
         ]
         if beats:
             points.append((metres / 1000, round(statistics.fmean(beats))))
@@ -171,7 +174,7 @@ def _earlier(
         average_hr=round(effort.avg_hr),
         raced_hr=round(raced * hr_max) if raced else None,
         was_easier=lowest is not None and effort.avg_hr < lowest * hr_max,
-        hr=_hr_by_km(stream[start : end + 1]),
+        hr=_hr_by_km(stream[start : end + 1], effort.distance_m),
     )
 
 
