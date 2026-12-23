@@ -173,7 +173,8 @@ def test_load_so_far_puts_the_runs_next_to_the_plan(tmp_path: Path) -> None:
     conn = store.connect(tmp_path / "runlog.db")
     store.init_db(conn)
     ran = date(2026, 7, 14)
-    for day in (ran - timedelta(weeks=9), ran - timedelta(weeks=2), ran):
+    a_year_before = date(2025, 7, 14)
+    for day in (a_year_before - timedelta(days=1), a_year_before, ran):
         store.store_record(conn, _threshold_record(day))
     plan = _plan()
     later = replace(plan.sessions[1], day=date(2026, 7, 28))
@@ -192,7 +193,7 @@ def test_load_so_far_puts_the_runs_next_to_the_plan(tmp_path: Path) -> None:
     ) == (
         ran,
         weekly.review_plan(plan, workouts, ran),
-        [(date(2026, 6, 30), "Threshold"), (ran, "Threshold")],
+        [(a_year_before, "Threshold"), (ran, "Threshold")],
         (
             NextSpeed(
                 zone="Threshold",

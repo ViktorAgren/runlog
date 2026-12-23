@@ -30,6 +30,7 @@ from runlog.analyze.report_model import (
 from runlog.analyze.test_road_page import build_road
 from runlog.coach.test_checkpoints import _CHECKPOINT, _RACE, _TRIAL, _build
 from runlog.coach.test_projection import LONGER_PLAN, projected
+from runlog.coach.then_and_now import ThenAndNow
 from runlog.domain import ActivityId
 from runlog.plan.schedule import parse_schedule
 
@@ -298,7 +299,13 @@ def test_render_catalog_lists_every_run_linking_to_its_page(tmp_path: Path) -> N
 
 
 _NO_COACHING = Coaching(
-    road=None, projection=None, checkpoints=None, speeds=(), history=(), pacing=None
+    road=None,
+    projection=None,
+    checkpoints=None,
+    speeds=(),
+    history=(),
+    pacing=None,
+    then_and_now=None,
 )
 
 
@@ -342,24 +349,28 @@ def test_render_plan_leaves_out_what_there_is_nothing_to_show_for(
         speeds=(),
         history=(),
         pacing=None,
+        then_and_now=ThenAndNow(chases=(), repeats=()),
     )
     no_test_left = replace(coaching, checkpoints=replace(points, stakes=None))
+    nothing_before = replace(coaching, then_and_now=None)
     pages = [
         html_report.render_plan(
             build_page(schedule, [], date(2026, 7, 13), each), {}, tmp_path
         ).read_text(encoding="utf-8")
-        for each in (_NO_COACHING, no_test_left, coaching)
+        for each in (_NO_COACHING, no_test_left, nothing_before, coaching)
     ]
     parts = (
         "Checkpoints to 41:00",
         "The line to 41:00",
         "What if you train more, or miss a week?",
         "If you run 10 km in",
+        "<h3>Then and now</h3>",
     )
     assert [[part in page for part in parts] for page in pages] == [
-        [False, False, False, False],
-        [True, True, True, False],
-        [True, True, True, True],
+        [False, False, False, False, False],
+        [True, True, True, False, True],
+        [True, True, True, True, False],
+        [True, True, True, True, True],
     ]
 
 

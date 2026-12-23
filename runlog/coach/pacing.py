@@ -102,6 +102,12 @@ def belt(distance_m: float, seconds: float) -> Belt:
     return next(each for each in speeds if round(each.seconds) <= round(seconds))
 
 
+def lowest_raced(distance_m: float) -> float | None:
+    """The share of the maximum that nearly everyone races a distance above."""
+    raced = _RACED.get(round(distance_m))
+    return raced - 2 * _SPREAD if raced else None
+
+
 def checks(distance_m: float, hr_max: float) -> Checks | None:
     """None for a distance without known race heart rates."""
     raced = _RACED.get(round(distance_m))
@@ -157,13 +163,14 @@ def _earlier(
         return None
     start, end = stretch
     raced = _RACED.get(round(effort.distance_m))
+    lowest = lowest_raced(effort.distance_m)
     return EarlierTest(
         day=effort.when,
         distance_m=effort.distance_m,
         seconds=effort.seconds,
         average_hr=round(effort.avg_hr),
         raced_hr=round(raced * hr_max) if raced else None,
-        was_easier=raced is not None and effort.avg_hr < (raced - 2 * _SPREAD) * hr_max,
+        was_easier=lowest is not None and effort.avg_hr < lowest * hr_max,
         hr=_hr_by_km(stream[start : end + 1]),
     )
 

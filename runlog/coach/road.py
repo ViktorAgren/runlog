@@ -35,7 +35,7 @@ Standing = Literal["NOT TESTED YET", "ON TRACK", "BEHIND"]
 # A test this close to the planned day is the planned one, moved.
 _MOVED_BY = timedelta(days=4)
 # Races of 3 to 10 km are run above this share of maximum heart rate.
-_RACE_EFFORT = 0.90
+RACE_EFFORT = 0.90
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -248,12 +248,12 @@ def _next_test(ahead: NextTest) -> str:
 
 
 def _caution(basis: EffortRecord, hr_max: float) -> str | None:
-    if basis.avg_hr is None or basis.avg_hr >= _RACE_EFFORT * hr_max:
+    if basis.avg_hr is None or basis.avg_hr >= RACE_EFFORT * hr_max:
         return None
     return (
         f"That prediction scales your {basis.label} on {basis.when:%-d %b}, run at "
         f"{basis.avg_hr / hr_max:.0%} of your maximum heart rate. A race sits at "
-        f"{_RACE_EFFORT:.0%} or more, so it likely understates you."
+        f"{RACE_EFFORT:.0%} or more, so it likely understates you."
     )
 
 

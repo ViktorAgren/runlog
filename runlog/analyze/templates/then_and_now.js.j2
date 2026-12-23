@@ -1,0 +1,221 @@
+/* ---- Then and now ---- */
+
+const TESTS = 'Tests', shownThen = {};
+let shownKind = TESTS, shownDistance = null, isAllShown = false, frame = null;
+
+/* How far a test had got at a moment, from its distance every so many seconds. */
+function metresAt({ covered_m, seconds }, every, at) {
+  if (at >= seconds) return covered_m.at(-1);
+  const index = Math.floor(at / every), wide = Math.min(every, seconds - index * every);
+  return covered_m[index] + (covered_m[index + 1] - covered_m[index]) * (at - index * every) / wide;
+}
+
+function gapWords(metres) {
+  const near = Math.round(Math.abs(metres) / 10) * 10;
+  return near ? `${near.toLocaleString('en')} m ${metres > 0 ? 'behind' : 'ahead'}` : 'level';
+}
+
+/* Where goal pace and every test are at a moment. A gap stays as it was once either is done. */
+function raceAt({ chasers, distance_m, goal_s }, every, at) {
+  const lead = Math.min(distance_m, at / goal_s * distance_m);
+  return {
+    lead,
+    tests: chasers.map(chaser => {
+      const metres = metresAt(chaser, every, at), isDone = at >= Math.min(goal_s, chaser.seconds);
+      return { metres, gap: isDone ? chaser.gap : gapWords(lead - metres) };
+    }),
+  };
+}
+
+/* A lane for goal pace and for every test. Returns what moves them to a moment. */
+function drawLanes(host, chase) {
+  const { goal, pace, kmh, covered_every_s } = page.progress, { chasers, distance_m, distance } = chase;
+  const lane = 60, radius = 7, km = distance_m / 1000, colours = ['var(--ink)', 'var(--plan)'];
+  const names = [[`${goal} pace`, `${pace}/km, ${kmh} km/h`], ...chasers.map(({ day, time, note }) => [`${shortDate(day)}, ${time}`, note])];
+  const { svg, width } = chart(host, names.length * lane + 22, `Your ${distance} tests against a runner on ${goal} pace`);
+  const x = metres => radius + metres / distance_m * (width - 2 * radius), y = index => index * lane + 28;
+  const last = y(names.length - 1) + 24, every = x(1000) - x(0) < 45 ? 2 : 1;
+  for (let at = 0; at <= km; at += every) {
+    svg.append(
+      svgEl('line', { x1: x(at * 1000), x2: x(at * 1000), y1: y(0), y2: last, class: 'grid' }),
+      svgEl('text', { x: x(at * 1000), y: last + 14, 'text-anchor': at === 0 ? 'start' : at === km ? 'end' : 'middle' }, at === km ? `${at} km` : at));
+  }
+  const front = svg.appendChild(svgEl('line', { y1: y(0), y2: last, class: 'front' }));
+  const lanes = names.map(([name, note], index) => {
+    const colour = colours[index] || 'var(--sub)', level = { y1: y(index), y2: y(index), stroke: colour, 'stroke-linecap': 'round' };
+    const ran = svgEl('line', { ...level, x1: x(0), 'stroke-width': 4 });
+    const left = svgEl('line', { ...level, 'stroke-width': 2, 'stroke-dasharray': '1 5' });
+    const dot = svgEl('circle', { cy: y(index), r: radius, fill: colour, stroke: 'var(--card)', 'stroke-width': 2 });
+    const gap = svgEl('text', { x: x(distance_m) - 5, y: y(index) - 13, 'text-anchor': 'end', class: 'value halo' });
+    svg.append(ran, left, dot, gap,
+      svgEl('text', { x: 0, y: y(index) - 13, class: 'value halo' }, name),
+      svgEl('text', { x: 0, y: y(index) + 19, class: 'halo' }, note));
+    return { ran, left, dot, gap };
+  });
+  return at => {
+    const { lead, tests } = raceAt(chase, covered_every_s, at);
+    front.setAttribute('x1', x(lead));
+    front.setAttribute('x2', x(lead));
+    [{ metres: lead, gap: '' }, ...tests].forEach(({ metres, gap }, index) => {
+      const lane = lanes[index];
+      lane.ran.setAttribute('x2', x(metres));
+      lane.left.setAttribute('x1', x(metres));
+      lane.left.setAttribute('x2', x(Math.max(metres, lead)));
+      lane.dot.setAttribute('cx', x(metres));
+      lane.gap.textContent = gap;
+    });
+  };
+}
+
+function stopRace() {
+  cancelAnimationFrame(frame);
+  frame = null;
+}
+
+function drawTests(host) {
+  const { chases, pace, goal } = page.progress;
+  shownDistance ??= chases.reduce((best, { chasers }, index) => chasers[0].day > chases[best].chasers[0].day ? index : best, 0);
+  const chase = chases[shownDistance], end = Math.floor(chase.goal_s), lanes = el('div', { class: 'part' });
+  host.append(el('p', { class: 'note' }, `You against a runner who holds ${pace}/km, the pace of ${goal}.`));
+  if (chases.length > 1) {
+    host.append(el('div', { class: 'choices' }, ...chases.map(({ distance }, index) => el('button', {
+      'aria-pressed': index === shownDistance, onclick: () => { shownDistance = index; drawProgress(); },
+    }, distance))));
+  }
+  host.append(lanes);
+  const moveTo = drawLanes(lanes, chase), clockNow = el('output'), play = el('button', {}, 'Play');
+  const time = el('input', { type: 'range', min: 0, max: end, value: end, 'aria-label': 'Time into the run' });
+  const show = at => {
+    moveTo(at >= end ? chase.goal_s : at);
+    time.value = at;
+    time.setAttribute('aria-valuetext', clock(at));
+    clockNow.textContent = clock(at);
+  };
+  const stop = () => { stopRace(); play.textContent = 'Play'; };
+  play.onclick = () => {
+    if (frame) { stop(); return; }
+    const from = Number(time.value) >= end ? 0 : Number(time.value), lasts = 9000 * (1 - from / end);
+    let began = null;
+    const step = now => {
+      began ??= now;
+      const share = Math.min(1, (now - began) / lasts);
+      show(from + share * (end - from));
+      if (share < 1) frame = requestAnimationFrame(step); else stop();
+    };
+    play.textContent = 'Pause';
+    frame = requestAnimationFrame(step);
+  };
+  time.oninput = () => { const at = Number(time.value); stop(); show(at); };
+  const isStill = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const inWords = iso => toDate(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+  const next = chase.next ? ` On ${inWords(dateOfRung(chase.next))} ${chase.next.said}` : '';
+  host.append(
+    el('div', { class: 'chase' }, ...(isStill ? [] : [play]), time, clockNow),
+    el('p', { class: 'callout' }, chase.said + next));
+  show(end);
+}
+
+/* Heart rate of two workouts, each rep of one on the same rep of the other. */
+function drawBeats(host, { ran: then, compared }, now) {
+  const every = page.progress.beat_every_s, height = 190, left = 30, top = 8, bottom = height - 20, gap = 6;
+  const both = [[then, 'var(--sub)'], [now, 'var(--plan)']];
+  const [before, after] = both.map(([one]) => one.beats.map(rep => rep.length ? rep.at(-1)[0] + every : 0));
+  const lengths = Array.from({ length: Math.max(before.length, after.length) }, (_, rep) => Math.max(before[rep] || 0, after[rep] || 0));
+  /* The climb out of the rest would flatten all that comes after it. */
+  const climbed = both.flatMap(([one]) => one.beats.flatMap(rep => rep.filter(([at]) => at >= 40).map(([, bpm]) => bpm)));
+  const low = Math.floor((Math.min(...climbed) - 2) / 10) * 10, high = Math.ceil((Math.max(...climbed) + 1) / 10) * 10;
+  const { svg, width } = chart(host, height, `Heart rate rep by rep, ${shortDate(then.day)} and ${shortDate(now.day)}`);
+  const scale = (width - left - gap * (lengths.length - 1)) / lengths.reduce((sum, each) => sum + each, 0);
+  const y = bpm => top + (high - bpm) / (high - low) * (bottom - top);
+  let next = left;
+  const starts = lengths.map(length => {
+    const from = next;
+    next += length * scale + gap;
+    return from;
+  });
+  const box = (rep, from, to, look) => svgEl('rect', { x: starts[rep] + from * scale, y: top, width: (to - from) * scale, height: bottom - top, ...look });
+  lengths.forEach((length, rep) => {
+    svg.append(box(rep, 0, length, { fill: 'var(--press)', rx: 3 }));
+    if (compared[rep]) svg.append(box(rep, ...compared[rep], { class: 'compared' }));
+    svg.append(svgEl('text', { x: starts[rep] + length * scale / 2, y: height - 4, 'text-anchor': 'middle' }, rep ? rep + 1 : 'Rep 1'));
+  });
+  for (const tick of ticks(low, high, [10, 20], 5)) {
+    svg.append(
+      svgEl('line', { x1: left, x2: width, y1: y(tick), y2: y(tick), class: 'grid' }),
+      svgEl('text', { x: 0, y: y(tick) + 4 }, tick));
+  }
+  for (const [one, colour] of both) {
+    one.beats.forEach((rep, index) => svg.append(svgEl('path', {
+      d: curve(rep.filter(([, bpm]) => bpm >= low), at => starts[index] + at * scale, y), class: 'curve', stroke: colour,
+    })));
+  }
+  const cursor = svg.appendChild(svgEl('line', { y1: top, y2: bottom, class: 'cursor' }));
+  onHover(svg, (event, across) => {
+    const rep = Math.max(0, starts.findLastIndex(from => across >= from));
+    const at = Math.min(lengths[rep] - every, Math.max(0, Math.floor((across - starts[rep]) / scale / every) * every));
+    const bpm = one => one.beats[rep]?.find(([into]) => into === at)?.[1] ?? '–';
+    cursor.setAttribute('x1', starts[rep] + at * scale);
+    cursor.setAttribute('x2', starts[rep] + at * scale);
+    cursor.style.visibility = 'visible';
+    showTip(event, [`Rep ${rep + 1}, ${clock(at)} in`, ...[now, then].map(one => `${shortDate(one.day)}: ${bpm(one)} bpm`)]);
+  }, () => { cursor.style.visibility = ''; });
+}
+
+/* The way since the first one says the most, and best where both were on the same ground. */
+function opensOn({ now, earlier }) {
+  const isCompared = ({ compared }) => compared.some(Boolean);
+  return earlier.findLast(one => isCompared(one) && one.ran.is_indoor === now.is_indoor)
+    ?? earlier.findLast(isCompared) ?? earlier.at(-1);
+}
+
+function drawRepeat(host, repeat) {
+  const { goal, day_to_day_bpm, study } = page.progress, { kind, needed_kmh, now, earlier, sorting } = repeat;
+  const first = opensOn(repeat), shown = shownThen[kind] ?? first, then = shown.ran;
+  const inOne = text => text.replaceAll(' ', '\u00a0');
+  const tile = (colour, name, value, small) => el('div', { class: 'tile' },
+    el('span', {}, el('i', { style: `background:${colour}` }), name), el('b', {}, value), el('small', {}, small));
+  host.append(
+    el('div', { class: 'tiles part' },
+      tile('var(--sub)', shortDate(then.day), then.kmh, `km/h, ${inOne(then.what)}`),
+      tile('var(--plan)', shortDate(now.day), now.kmh, `km/h, ${inOne(now.what)}`),
+      tile('var(--ink)', `For ${goal}`, needed_kmh, `km/h by ${inOne(shortDate(page.race_day))}`)),
+    el('p', { class: 'callout' }, shown.said));
+  if (then.beats.length && now.beats.length) {
+    host.append(el('p', { class: 'caption' }, 'Heart rate, rep by rep'));
+    drawBeats(host.appendChild(el('div')), shown, now);
+  }
+  if (shown.compared.some(Boolean)) {
+    host.append(el('p', { class: 'caption' }, 'Compared over the shaded minute, the last one both have. ',
+      el('a', { href: study }, `Up to ${day_to_day_bpm} beats`), ' is normal from one day to the next.'));
+  }
+  const isShort = !isAllShown && earlier.length > 6;
+  const rows = earlier.filter((one, index) => !isShort || index < 3 || one === first || one === shown || index === earlier.length - 1);
+  host.append(el('div', { class: 'part' },
+    el('div', { class: 'past head' }, el('span', {}, 'Compare with'), el('span', { class: 'num' }, 'km/h'), el('span', { class: 'num' }, 'Peak HR')),
+    ...rows.map(one => {
+      const { day, what, kmh, peak_hr, is_indoor } = one.ran, label = `${shortDate(day)}, ${what} at ${kmh} km/h, peak heart rate ${peak_hr}`;
+      return el('button', { class: 'past', 'aria-pressed': one === shown, 'aria-label': label, onclick: () => { shownThen[kind] = one; drawProgress(); } },
+        el('span', {}, shortDate(day), ...(is_indoor ? [] : [el('small', {}, 'outside')])),
+        el('span', {}, what), el('span', { class: 'num' }, kmh), el('span', { class: 'num' }, peak_hr));
+    })));
+  if (rows.length < earlier.length) {
+    host.append(el('button', { class: 'more', onclick: () => { isAllShown = true; drawProgress(); } },
+      `All ${earlier.length} since ${MONTHS[toDate(earlier.at(-1).ran.day).getMonth()]}`));
+  }
+  if (sorting) host.append(el('p', { class: 'caption' }, sorting));
+}
+
+function drawProgress() {
+  stopRace();
+  const { chases, repeats } = page.progress, host = byId('progress-shown');
+  const kinds = [...(chases.length ? [TESTS] : []), ...repeats.map(each => each.kind)];
+  if (!kinds.includes(shownKind)) [shownKind] = kinds;
+  replaceButtons(byId('progress-kinds'), kinds.map(kind => el('button', {
+    'aria-pressed': kind === shownKind, onclick: () => { shownKind = kind; isAllShown = false; drawProgress(); },
+  }, kind)));
+  redraw(host, () => {
+    host.replaceChildren();
+    if (shownKind === TESTS) drawTests(host);
+    else drawRepeat(host, repeats.find(each => each.kind === shownKind));
+  });
+}

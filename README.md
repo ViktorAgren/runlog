@@ -98,7 +98,9 @@ instead and prints status; add `--report` to regenerate the report.
   training speeds that go with each, how to run the next test (the treadmill speeds for a
   finishing time, and the heart rates to change them at), what any result in it would
   change, and what more training or a week lost to illness would do to fitness and form on
-  race morning. Tap a day you can't run, and the week moves around it: a day between the
+  race morning. To show whether you are getting faster, it races your tests against a
+  runner at goal pace, and lays the heart rate of your last workout of each kind over an
+  earlier one's. Tap a day you can't run, and the week moves around it: a day between the
   hard runs, easy running first to go, and the load ratio kept under its limit.
   `--since DATE` limits the window, `--weeks N` the summary length,
   `--min-distance KM` drops aborted starts, and `--hr-max BPM` overrides the

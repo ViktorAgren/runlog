@@ -52,7 +52,15 @@ from runlog.analyze.report_model import (
     TodayPlan,
 )
 from runlog.analyze.series import Scalar, from_trends
-from runlog.coach import checkpoints, limiters, paces, pacing, projection, render
+from runlog.coach import (
+    checkpoints,
+    limiters,
+    paces,
+    pacing,
+    projection,
+    render,
+    then_and_now,
+)
 from runlog.coach import daily as coach_daily
 from runlog.coach import road as roads
 from runlog.coach.weekly import load_so_far
@@ -857,6 +865,9 @@ def _run(
             speeds=speeds,
             history=history,
             pacing=pacing.build(conn, road, hr_max_value) if road else None,
+            then_and_now=(
+                then_and_now.build(conn, road, history, hr_max_value) if road else None
+            ),
         )
         plan_view = plan_page.build_page(
             schedule, so_far.weeks, so_far.through, coaching
