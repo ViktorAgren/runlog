@@ -198,6 +198,7 @@ def _next(zone: Zone, kmh: float) -> NextSpeed:
         zone=zone,
         day=date(2026, 6, 23),
         kmh=kmh,
+        is_past_range=False,
         reason="ROOM",
         proposed=None,
         ran_on=date(2026, 6, 16),

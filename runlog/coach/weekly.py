@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Literal
 
 from runlog.analyze import metrics, race
 from runlog.coach import daily, paces, progression, rep_sessions
+from runlog.coach import road as roads
 from runlog.db import queries
 from runlog.plan import adherence, grading
 from runlog.plan.schedule import monday_of
@@ -182,6 +183,7 @@ def build_weekly(
 ) -> WeeklyCard:
     """The weekly review as of the last day the imported data covers."""
     runs = metrics.canonical_run_activities(conn)
+    schedule = progression.with_reach(schedule, roads.goal_line(conn, schedule, runs))
     through = data_through(conn, runs)
     workouts = daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest)
     so_far = load_so_far(conn, schedule, runs, workouts, today)

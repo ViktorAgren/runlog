@@ -59,7 +59,7 @@ def _shows_the_reps(session: PlannedSession, run: WorkoutDetail) -> bool:
     if session.rep_set is None or pace is None or not lengths:
         return False
     ratio = statistics.median(lengths) / session.rep_set.seconds
-    low = session.pace_low_s if session.pace_low_s is not None else pace
+    low = session.fastest_s if session.fastest_s is not None else pace
     high = session.pace_high_s if session.pace_high_s is not None else pace
     return (
         1 / _REP_LENGTH_WITHIN <= ratio <= _REP_LENGTH_WITHIN

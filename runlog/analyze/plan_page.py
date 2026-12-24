@@ -18,6 +18,7 @@ from runlog.analyze import (
     analytics,
     checkpoint_page,
     progress_page,
+    track_page,
     work_page,
     workout_card,
 )
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     from runlog.analyze.checkpoint_page import Ladder
     from runlog.analyze.progress_page import ProgressView
     from runlog.analyze.streams import StreamSample
+    from runlog.analyze.track_page import TrackView
     from runlog.analyze.work_page import WorkView
     from runlog.analyze.workout_card import Before, Compared, Guide, Kind, ThreadStep
     from runlog.coach.checkpoints import Checkpoints
@@ -211,6 +213,7 @@ class PlanPage:
     threads: Mapping[Kind, tuple[ThreadStep, ...]]
     before: tuple[Before, ...]
     ladder: Ladder | None
+    track: TrackView | None
     progress: ProgressView | None
     work: WorkView | None
     line: LineView | None
@@ -473,6 +476,21 @@ def _speed_advice(
     return ""
 
 
+def _top_after(
+    session: PlannedSession, schedule: PlanSchedule, speeds: Sequence[NextSpeed]
+) -> float | None:
+    """As fast as the next session in the same zone may be; None after the last one."""
+    zone = zone_of(session.kind)
+    if zone is None:
+        return None
+    later = (s for s in schedule.sessions if s.day > session.day)
+    after = next((s for s in later if zone_of(s.kind) == zone), None)
+    if after is None:
+        return None
+    band = progression.band_of(_at_its_range(after, speeds))
+    return progression.top_kmh(after, band) if band else None
+
+
 def _eased(
     session: PlannedSession, schedule: PlanSchedule, coaching: Coaching
 ) -> SessionView | None:
@@ -503,7 +521,9 @@ def _session_view(
         work=_work(session, blocks, needed_s),
         kmh=_work_speed(session, blocks),
         hr=_planned_hr(session),
-        guide=workout_card.guide(_at_its_range(session, coaching.speeds), plan),
+        guide=workout_card.guide(
+            session, plan, _top_after(session, schedule, coaching.speeds)
+        ),
         speed=_speed_advice(session, review.run if review else None, coaching.speeds),
         facts=" ".join(part for part in (_size(session, blocks), target) if part),
         blocks=blocks,
@@ -750,6 +770,9 @@ def build_page(
             checkpoint_page.build(points, line, by_day, coaching.pacing)
             if points and line
             else None
+        ),
+        track=(
+            track_page.build(schedule, road, coaching.speeds, reviews) if road else None
         ),
         progress=(
             progress_page.build(compared, road, points.every[-1].belts, schedule)

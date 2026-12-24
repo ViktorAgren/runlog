@@ -9,7 +9,6 @@ pace are checkpoints too, because each block asks for more minutes at it.
 from __future__ import annotations
 
 import itertools
-import statistics
 from bisect import bisect_right
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -30,7 +29,6 @@ if TYPE_CHECKING:
     from runlog.coach.rep_sessions import RepSession, Thread
     from runlog.coach.road import Line, NextTest, Road
     from runlog.plan.progress import WorkoutDetail
-    from runlog.plan.revise import Zone
     from runlog.plan.schedule import PlannedSession, PlanSchedule, RepSet
 
 _RESULTS_EACH_WAY = 12  # a second per km apart, around what the line asks for
@@ -96,14 +94,12 @@ class Checkpoints:
     stakes: Stakes | None  # None when no test is left before the race
 
 
-def _belt(vdot: float, zone: Zone) -> float:
-    fast_s, slow_s = paces.zone_paces(vdot, zone)
-    return round(3600 / statistics.fmean((fast_s, slow_s)), 1)
-
-
 def _belts(vdot: float) -> Belts:
     """The middle of the pace ranges that go with a race fitness."""
-    return Belts(threshold=_belt(vdot, "Threshold"), vo2=_belt(vdot, "VO2"))
+    return Belts(
+        threshold=round(paces.belt_kmh(vdot, "Threshold"), 1),
+        vo2=round(paces.belt_kmh(vdot, "VO2"), 1),
+    )
 
 
 def _time_checks(schedule: PlanSchedule, line: Line) -> list[TimeCheck]:

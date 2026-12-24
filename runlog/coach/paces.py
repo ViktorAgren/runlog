@@ -8,6 +8,7 @@ too fast, whatever a single test says.
 
 from __future__ import annotations
 
+import statistics
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, get_args
 
@@ -78,6 +79,11 @@ def zone_paces(vdot: float, zone: Zone) -> tuple[float, float]:
     return targets.training_paces(vdot)[_TABLE_NAMES[zone]]
 
 
+def belt_kmh(vdot: float, zone: Zone) -> float:
+    """The belt speed for the middle of that range."""
+    return 3600 / statistics.fmean(zone_paces(vdot, zone))
+
+
 def _worth(vdot: float, zone: Zone) -> Band:
     fast_s, slow_s = zone_paces(vdot, zone)
     return Band(fast_s=round(fast_s), slow_s=round(slow_s))
@@ -104,7 +110,14 @@ def _attempts(
         if zone_of(s.kind) == zone and s.day in done
     )
     attempts = [Attempt(day=d, grade=g) for d, g in graded if isinstance(g, RepGrade)]
-    return tuple(sorted(attempts, key=lambda attempt: attempt.day)[-_RECENT:])
+    # One that went wrong at a faster speed than the band says nothing about the band.
+    telling = [
+        attempt
+        for attempt in attempts
+        if attempt.shortfall is None
+        or attempt.grade.pace_verdict not in ("WITHIN REACH", "FASTER")
+    ]
+    return tuple(sorted(telling, key=lambda attempt: attempt.day)[-_RECENT:])
 
 
 def _zone_paces(

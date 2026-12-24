@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from runlog.coach import daily
+from runlog.coach.test_weekly import _threshold_record, _time_trial
 from runlog.db import store
 from runlog.domain import (
     Activity,
@@ -231,6 +232,20 @@ def _resting_hr(day: date) -> HealthMetric:
     return HealthMetric(
         "resting_hr", datetime(day.year, day.month, day.day, 6, tzinfo=UTC), 53.0
     )
+
+
+def test_build_last_lets_a_session_go_past_its_range(conn: sqlite3.Connection) -> None:
+    store.store_record(conn, _time_trial(date(2026, 6, 1)))
+    store.store_record(conn, _threshold_record(date(2026, 7, 14), kmh=13.4))
+    rows = (
+        "| Jul 14 | Tue | Threshold | 4:40–4:50/km | 165–175 | 3×[8 min T] |\n"
+        "| Aug 2 | Sun | 10k RACE | 4:06/km | max | go |"
+    )
+    sched = schedule.parse_schedule(rows, Path("p.md"), date(2026, 7, 14))
+
+    card = daily.build_last(conn, sched, date(2026, 7, 14), hr_max=190.0)
+    assert card is not None and isinstance(card.grade, RepGrade)
+    assert card.grade.pace_verdict == "WITHIN REACH"
 
 
 def test_build_today_counts_a_known_rest_day_toward_form(

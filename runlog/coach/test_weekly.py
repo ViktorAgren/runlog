@@ -15,7 +15,7 @@ from runlog.coach.weekly import WeekReview
 from runlog.db import store
 from runlog.domain import Activity, ActivityRecord, Lap, SourceId, StreamPoint
 from runlog.plan import schedule
-from runlog.plan.grading import SteadyGrade
+from runlog.plan.grading import RepGrade, SteadyGrade
 from runlog.plan.test_adherence import _PLAN, _easy, _threshold
 
 
@@ -138,9 +138,10 @@ def test_build_weekly_grades_up_to_the_last_day_with_data(tmp_path: Path) -> Non
     )
 
 
-def _threshold_record(day: date) -> ActivityRecord:
-    """Three 8 min reps at 12.5 km/h, with heart rate climbing to 168 in each."""
-    laps = [(900, 2500.0), *[(480, 1666.7), (90, 200.0)] * 3, (600, 1500.0)]
+def _threshold_record(day: date, kmh: float = 12.5) -> ActivityRecord:
+    """Three 8 min reps, with heart rate climbing to 168 in each."""
+    rep = (480, 480 * kmh / 3.6)
+    laps = [(900, 2500.0), *[rep, (90, 200.0)] * 3, (600, 1500.0)]
     beats = [120.0] * 90
     for _rep in range(3):
         beats += [150.0] * 24 + [168.0] * 24 + [140.0] * 9
@@ -166,6 +167,21 @@ def _threshold_record(day: date) -> ActivityRecord:
             StreamPoint(offset_s=n * 10, distance_m=n * 30.0, hr=hr)
             for n, hr in enumerate(beats)
         ),
+    )
+
+
+def _time_trial(day: date) -> ActivityRecord:
+    """An even 5 km in 20:50."""
+    return ActivityRecord(
+        activity=Activity(
+            source="strava",
+            source_id=SourceId(day.isoformat()),
+            sport_type="Run",
+            start_time_utc=datetime(day.year, day.month, day.day, 8, tzinfo=UTC),
+            distance_m=5000.0,
+            moving_s=1250,
+        ),
+        stream=tuple(StreamPoint(offset_s=t, distance_m=4.0 * t) for t in range(1251)),
     )
 
 
@@ -199,6 +215,7 @@ def test_load_so_far_puts_the_runs_next_to_the_plan(tmp_path: Path) -> None:
                 zone="Threshold",
                 day=date(2026, 7, 28),
                 kmh=12.7,
+                is_past_range=False,
                 reason="ROOM",
                 proposed=None,
                 ran_on=ran,
@@ -211,6 +228,29 @@ def test_load_so_far_puts_the_runs_next_to_the_plan(tmp_path: Path) -> None:
     )
     card = weekly.build_weekly(conn, plan, date(2026, 7, 19), 190.0, 50.0)
     assert card.speeds == so_far.speeds
+
+
+def test_build_weekly_lets_speeds_follow_the_line_to_the_goal(tmp_path: Path) -> None:
+    conn = store.connect(tmp_path / "runlog.db")
+    store.init_db(conn)
+    store.store_record(conn, _time_trial(date(2026, 6, 1)))
+    store.store_record(conn, _threshold_record(date(2026, 7, 14), kmh=13.4))
+    plan = schedule.parse_schedule(
+        f"{_PLAN}| Jul 28 | Tue | Threshold | 4:40–4:50/km | 165–175 | 3×[8 min T] |\n"
+        "| Aug 2 | Sun | 10k RACE | 4:06/km | max | go |\n",
+        Path("p.md"),
+        date(2026, 7, 13),
+    )
+
+    card = weekly.build_weekly(conn, plan, date(2026, 7, 19), 190.0, 50.0)
+
+    grade = card.weeks[0].sessions[1].grade
+    assert isinstance(grade, RepGrade)
+    # The range ends at 12.8 km/h, and 13.9 goes with the race.
+    assert (
+        grade.pace_verdict,
+        [(speed.day, speed.kmh, speed.is_past_range) for speed in card.speeds],
+    ) == ("WITHIN REACH", [(date(2026, 7, 28), 13.6, True)])
 
 
 def test_load_so_far_none_without_dated_sessions(tmp_path: Path) -> None:
