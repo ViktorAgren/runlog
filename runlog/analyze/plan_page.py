@@ -14,10 +14,16 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, assert_never
 
-from runlog.analyze import analytics, checkpoint_page, progress_page, workout_card
+from runlog.analyze import (
+    analytics,
+    checkpoint_page,
+    progress_page,
+    work_page,
+    workout_card,
+)
 from runlog.analyze.activities_view import activity_page
 from runlog.analyze.forecast import format_race_time
-from runlog.coach import progression
+from runlog.coach import progression, training_weeks
 from runlog.coach import projection as projections
 from runlog.plan import days_off, progress
 from runlog.plan.grading import RaceGrade, RepGrade, SteadyGrade
@@ -33,6 +39,7 @@ if TYPE_CHECKING:
     from runlog.analyze.checkpoint_page import Ladder
     from runlog.analyze.progress_page import ProgressView
     from runlog.analyze.streams import StreamSample
+    from runlog.analyze.work_page import WorkView
     from runlog.analyze.workout_card import Before, Compared, Guide, Kind, ThreadStep
     from runlog.coach.checkpoints import Checkpoints
     from runlog.coach.pacing import Pacing
@@ -41,6 +48,7 @@ if TYPE_CHECKING:
     from runlog.coach.rep_sessions import RepSession
     from runlog.coach.road import Line, Road
     from runlog.coach.then_and_now import ThenAndNow
+    from runlog.coach.training_weeks import TrainingWeek
     from runlog.coach.weekly import SessionReview, Status, WeekReview
     from runlog.domain import ActivityId
     from runlog.plan.grading import SessionGrade
@@ -73,6 +81,7 @@ class Coaching:
     history: tuple[RepSession, ...]
     pacing: Pacing | None
     then_and_now: ThenAndNow | None
+    weeks: tuple[TrainingWeek, ...]  # that were run
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -116,6 +125,7 @@ class SessionView:
     status: Status | None  # None on a rest day
     run: RunView | None
     minutes: float | None
+    fast: float  # of those, planned at a fast pace
     load: float | None  # what it adds, going by recent sessions of its kind
     eased: SessionView | None = None  # a long run without its faster finish
 
@@ -129,6 +139,7 @@ class WeekView:
     planned: int
     phase: str | None  # on the first week of one
     hours: str
+    minutes: float  # planned, the same as hours
     is_outlined: bool  # its sessions aren't written yet
     days: tuple[SessionView | None, ...]  # Monday to Sunday
     shape: str  # which of the page's tables fits it around days without running
@@ -201,6 +212,7 @@ class PlanPage:
     before: tuple[Before, ...]
     ladder: Ladder | None
     progress: ProgressView | None
+    work: WorkView | None
     line: LineView | None
     what_if: WhatIf | None
     days_off: DaysOff | None
@@ -498,6 +510,7 @@ def _session_view(
         status=review.status if review else None,
         run=_run_view(review, needed_s) if review else None,
         minutes=session.minutes,
+        fast=training_weeks.planned_fast_minutes(blocks),
         load=None,
         eased=_eased(session, schedule, coaching),
     )
@@ -579,6 +592,7 @@ def _weeks(
     for monday in sorted({monday_of(day) for day in views} | outlined.keys()):
         days = tuple(views.get(monday + n * _DAY) for n in range(7))
         written = sum(view.session.minutes or 0.0 for view in days if view)
+        minutes = outlined.get(monday, written)
         training = [view for view in days if view and not view.session.is_rest]
         weeks.append(
             WeekView(
@@ -588,7 +602,8 @@ def _weeks(
                 done=sum(view.run is not None for view in training),
                 planned=len(training),
                 phase=phases.get(monday),
-                hours=_hours(outlined.get(monday, written)),
+                hours=_hours(minutes),
+                minutes=minutes,
                 is_outlined=monday in outlined,
                 days=days,
                 shape=_shape(days),
@@ -739,6 +754,11 @@ def build_page(
         progress=(
             progress_page.build(compared, road, points.every[-1].belts, schedule)
             if compared and road and points
+            else None
+        ),
+        work=(
+            work_page.build(coaching.weeks, road, compared)
+            if compared and road
             else None
         ),
         line=_line_view(road) if road else None,

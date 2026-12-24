@@ -147,6 +147,7 @@ def _page(
         history=(),
         pacing=None,
         then_and_now=None,
+        weeks=(),
     )
     details = [_run(day, session) for day, session in runs]
     reviews = weekly.review_plan(_SCHEDULE, details, _day(through))

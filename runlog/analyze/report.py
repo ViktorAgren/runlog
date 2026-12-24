@@ -60,6 +60,7 @@ from runlog.coach import (
     projection,
     render,
     then_and_now,
+    training_weeks,
 )
 from runlog.coach import daily as coach_daily
 from runlog.coach import road as roads
@@ -868,6 +869,7 @@ def _run(
             then_and_now=(
                 then_and_now.build(conn, road, history, hr_max_value) if road else None
             ),
+            weeks=training_weeks.load(conn, runs),
         )
         plan_view = plan_page.build_page(
             schedule, so_far.weeks, so_far.through, coaching

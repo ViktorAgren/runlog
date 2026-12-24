@@ -107,7 +107,6 @@ function drawTests(host) {
   };
   time.oninput = () => { const at = Number(time.value); stop(); show(at); };
   const isStill = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const inWords = iso => toDate(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
   const next = chase.next ? ` On ${inWords(dateOfRung(chase.next))} ${chase.next.said}` : '';
   host.append(
     el('div', { class: 'chase' }, ...(isStill ? [] : [play]), time, clockNow),

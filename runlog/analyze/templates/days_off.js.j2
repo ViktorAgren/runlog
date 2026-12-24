@@ -18,6 +18,7 @@ const daysBetween = (from, to) => Math.round((toDate(to) - toDate(from)) / 864e5
 const weekday = iso => (toDate(iso).getDay() + 6) % 7;
 const shortDate = iso => `${toDate(iso).getDate()} ${MONTHS[toDate(iso).getMonth()]}`;
 const longDate = iso => `${WEEKDAYS[weekday(iso)]} ${shortDate(iso)}`;
+const inWords = iso => toDate(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 
 const NOUNS = {
   'Recovery': 'recovery jog', 'Easy': 'easy run', 'Long run': 'long run', 'Threshold': 'threshold session',

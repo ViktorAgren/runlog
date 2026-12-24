@@ -306,6 +306,7 @@ _NO_COACHING = Coaching(
     history=(),
     pacing=None,
     then_and_now=None,
+    weeks=(),
 )
 
 
@@ -350,6 +351,7 @@ def test_render_plan_leaves_out_what_there_is_nothing_to_show_for(
         history=(),
         pacing=None,
         then_and_now=ThenAndNow(chases=(), repeats=()),
+        weeks=(),
     )
     no_test_left = replace(coaching, checkpoints=replace(points, stakes=None))
     nothing_before = replace(coaching, then_and_now=None)
@@ -365,12 +367,13 @@ def test_render_plan_leaves_out_what_there_is_nothing_to_show_for(
         "What if you train more, or miss a week?",
         "If you run 10 km in",
         "<h3>Then and now</h3>",
+        "<h3>The work behind each test</h3>",
     )
     assert [[part in page for part in parts] for page in pages] == [
-        [False, False, False, False, False],
-        [True, True, True, False, True],
-        [True, True, True, True, False],
-        [True, True, True, True, True],
+        [False, False, False, False, False, False],
+        [True, True, True, False, True, True],
+        [True, True, True, True, False, False],
+        [True, True, True, True, True, True],
     ]
 
 

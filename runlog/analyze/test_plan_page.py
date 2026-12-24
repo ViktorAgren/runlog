@@ -31,6 +31,7 @@ from runlog.coach.projection import Projection, TrainingDay
 from runlog.coach.rep_sessions import RepSession
 from runlog.coach.test_projection import LONGER_PLAN, projected
 from runlog.coach.then_and_now import Earlier, Repeat, ThenAndNow
+from runlog.coach.training_weeks import TrainingWeek
 from runlog.coach.weekly import SessionReview, WeekReview
 from runlog.domain import ActivityId
 from runlog.plan.grading import (
@@ -78,6 +79,7 @@ _NO_COACHING = Coaching(
     history=(),
     pacing=None,
     then_and_now=None,
+    weeks=(),
 )
 
 
@@ -102,7 +104,8 @@ def _view(page: PlanPage, day: date) -> SessionView:
 
 def _calendar(week: WeekView) -> tuple[object, ...]:
     days = [(view.length, view.effort) if view else None for view in week.days]
-    return week.monday, week.phase, week.hours, week.is_outlined, days
+    length = week.hours, week.minutes
+    return week.monday, week.phase, length, week.is_outlined, days
 
 
 def test_build_page_lays_the_weeks_out_as_a_calendar() -> None:
@@ -114,12 +117,12 @@ def test_build_page_lays_the_weeks_out_as_a_calendar() -> None:
     )
     assert [_calendar(week) for week in page.weeks] == [
         (
-            *(date(2026, 7, 13), "Build", "3:20", False),
+            *(date(2026, 7, 13), "Build", ("3:20", 200.0), False),
             [("35", 1), ("55", 4), None, None, ("", 0), None, ("110", 3)],
         ),
-        (date(2026, 7, 20), "Taper", "2:30", True, [None] * 7),
+        (date(2026, 7, 20), "Taper", ("2:30", 150.0), True, [None] * 7),
         (
-            *(date(2026, 7, 27), None, "0:45", False),
+            *(date(2026, 7, 27), None, ("0:45", 45.0), False),
             [None, ("test", 5), None, None, None, None, ("10k", 5)],
         ),
     ]
@@ -214,6 +217,7 @@ def test_build_page_puts_the_run_next_to_the_session_it_did() -> None:
             * 3,
         ),
         minutes=55.0,
+        fast=24.0,
         load=None,
     )
     assert page.runs == (ActivityId(7),)
@@ -447,6 +451,19 @@ def test_build_page_compares_workouts_with_the_speeds_of_race_day() -> None:
     assert [
         (each.kind, each.now.day, each.needed_kmh) for each in page.progress.repeats
     ] == [("Threshold", date(2026, 7, 14), "13.9")]
+
+
+def test_build_page_brings_the_weeks_behind_every_test() -> None:
+    weeks = (TrainingWeek(monday=date(2026, 7, 13), minutes=300.0, fast=40.0),)
+    compared = ThenAndNow(chases=(), repeats=())
+    behind = replace(_NO_COACHING, weeks=weeks, then_and_now=compared)
+    page = _page(coaching=replace(behind, road=build_road()))
+    assert page.work is not None
+    assert (page.work.weeks, len(page.work.tests), _page(coaching=behind).work) == (
+        weeks,
+        3,
+        None,
+    )
 
 
 def test_build_page_holds_a_test_and_the_race_against_the_line() -> None:

@@ -172,6 +172,7 @@
   .chase output { font: 600 20px/1 var(--num); min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
   svg .front { stroke: var(--ink); stroke-dasharray: 2 4; }
   svg .compared { fill: var(--line); }
+  svg .span { fill: var(--press); }
   .tile i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
   .past { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 44px 60px; gap: 0 10px;
     align-items: center; width: 100%; min-height: 44px; padding: 5px 8px; border-top: 1px solid var(--line);
@@ -279,6 +280,10 @@
         <h3>Then and now</h3>
         <div class="choices" id="progress-kinds"></div>
         <div id="progress-shown"></div>
+      </article>
+      <article class="card" id="work">
+        <h3>The work behind each test</h3>
+        <div id="work-shown"></div>
       </article>
     </section>
     {% endif %}
@@ -967,6 +972,8 @@ function drawDecision() {
 
 {% include "then_and_now.js.j2" %}
 
+{% include "work.js.j2" %}
+
 /* ---- The whole plan ---- */
 
 function drawCalendar() {
@@ -1129,7 +1136,10 @@ function drawAll() {
     drawLine();
     if (page.ladder.decision) drawDecision();
   }
-  if (page.progress && byId('progress').clientWidth) drawProgress();
+  if (page.progress && byId('progress').clientWidth) {
+    drawProgress();
+    drawWork();
+  }
   if (byId('plan').clientWidth) {
     drawCalendar();
     if (page.what_if) drawWhatIf();

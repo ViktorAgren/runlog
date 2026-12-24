@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -30,14 +31,17 @@ given.moments.map(at => {
 """
 
 
-def _worked_out(expression: str, given: object) -> object:
-    """What the page's script makes of some data."""
-    script = Path(html_report.__file__).parent / "templates" / "then_and_now.js.j2"
+def _worked_out(
+    expression: str, given: object, scripts: Sequence[str] = ("then_and_now",)
+) -> object:
+    """What the page's scripts make of some data."""
+    templates = Path(html_report.__file__).parent / "templates"
+    code = [(templates / f"{name}.js.j2").read_text("utf-8") for name in scripts]
     read = "const given = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
     show = f"console.log(JSON.stringify({expression.strip()}));"
     assert _NODE is not None
     ran = subprocess.run(
-        [_NODE, "-e", "\n".join([script.read_text(encoding="utf-8"), read, show])],
+        [_NODE, "-e", "\n".join([*code, read, show])],
         input=json.dumps(given),
         capture_output=True,
         check=True,
