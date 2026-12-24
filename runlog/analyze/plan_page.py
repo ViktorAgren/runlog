@@ -18,6 +18,7 @@ from runlog.analyze import (
     analytics,
     checkpoint_page,
     progress_page,
+    track_page,
     work_page,
     workout_card,
 )
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     from runlog.analyze.checkpoint_page import Ladder
     from runlog.analyze.progress_page import ProgressView
     from runlog.analyze.streams import StreamSample
+    from runlog.analyze.track_page import TrackView
     from runlog.analyze.work_page import WorkView
     from runlog.analyze.workout_card import Before, Compared, Guide, Kind, ThreadStep
     from runlog.coach.checkpoints import Checkpoints
@@ -211,6 +213,7 @@ class PlanPage:
     threads: Mapping[Kind, tuple[ThreadStep, ...]]
     before: tuple[Before, ...]
     ladder: Ladder | None
+    track: TrackView | None
     progress: ProgressView | None
     work: WorkView | None
     line: LineView | None
@@ -767,6 +770,9 @@ def build_page(
             checkpoint_page.build(points, line, by_day, coaching.pacing)
             if points and line
             else None
+        ),
+        track=(
+            track_page.build(schedule, road, coaching.speeds, reviews) if road else None
         ),
         progress=(
             progress_page.build(compared, road, points.every[-1].belts, schedule)

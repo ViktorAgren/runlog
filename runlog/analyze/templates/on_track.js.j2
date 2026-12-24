@@ -1,0 +1,177 @@
+/* ---- Are you on track? ---- */
+
+const RECENT_DAYS = 56, goingWell = {};
+const tenth = kmh => Math.round(kmh * 10) / 10;
+
+/* The line's speed on a day, between its weekly points. */
+function speedOnLine(points, iso) {
+  const at = Math.max(1, points.findIndex(([day]) => day >= iso)), [from, low] = points[at - 1], [to, high] = points[at];
+  return low + (high - low) * daysBetween(from, iso) / daysBetween(from, to);
+}
+
+/* The line without the part before a day. */
+const lineFrom = (points, iso) => iso <= points[0][0] ? points : [[iso, speedOnLine(points, iso)], ...points.filter(([day]) => day > iso)];
+
+/* The first day the line asks for more than a speed; none if it never does. */
+function passedOn(points, kmh, from) {
+  for (let iso = from; iso <= points.at(-1)[0]; iso = addDays(iso, 1)) if (tenth(speedOnLine(points, iso)) > kmh) return iso;
+  return null;
+}
+
+/* The speed of every session ahead if some of them go well, spread out evenly.
+   The last one is too late to make another faster before the test. */
+function speedsAhead(next_kmh, ahead, step_kmh, good) {
+  const stepsBy = index => Math.floor(index * good / (ahead.length - 1));
+  let kmh = next_kmh;
+  return ahead.map(({ top_kmh }, index) => {
+    if (index && stepsBy(index) > stepsBy(index - 1)) kmh = Math.max(kmh, Math.min(tenth(kmh + step_kmh), top_kmh));
+    return kmh;
+  });
+}
+
+const firstBehind = (ahead, speeds) => ahead.find(({ asked_kmh }, index) => speeds[index] < asked_kmh);
+
+/* How few sessions have to go well to stay on the line; none if all of them aren't enough. */
+function fewestGood(next_kmh, ahead, step_kmh) {
+  for (let good = 0; good < ahead.length; good += 1) {
+    if (!firstBehind(ahead, speedsAhead(next_kmh, ahead, step_kmh, good))) return good;
+  }
+  return null;
+}
+
+/* A zone with its sessions where the days off put them, and how the recent ones went. */
+function trackOf(track) {
+  const { zone, room_hr, cut_short, line } = track, last = page.before.find(({ kind }) => kind === zone);
+  const recent = page.before.filter(({ kind, day }) => kind === zone && daysBetween(day, today) < RECENT_DAYS).reverse()
+    .map(each => ({ ...each, isShort: cut_short.includes(each.day) }));
+  const measured = recent.filter(({ peak_hr }) => Number(peak_hr));
+  return {
+    ...track, recent,
+    kmh: Number(last.kmh),
+    asked: tenth(speedOnLine(line, today)),
+    passes: passedOn(line, Number(last.kmh), today),
+    measured: measured.length,
+    wentWell: measured.filter(({ peak_hr, isShort }) => Number(peak_hr) <= room_hr && !isShort).length,
+    ahead: track.ahead.filter(({ day }) => placed.has(day)).map(session => ({ ...session, on: dateOfRung(session), what: dayOf.get(session.day).work })),
+  };
+}
+
+const zoneInWords = zone => zone === 'Threshold' ? 'threshold' : zone;
+const testInWords = test => `the ${test.day === page.race_day ? 'race' : 'test'} on ${inWords(dateOfRung(test))}`;
+
+function trackAnswer(tracks) {
+  const { ladder: { goal, rungs } } = page, lastTest = rungs.findLast(({ is_test, state }) => is_test && state !== 'AHEAD');
+  const behind = tracks.filter(({ kmh, asked }) => kmh < asked), above = tracks.filter(({ kmh, asked }) => kmh >= asked);
+  const nextTest = rungs.find(({ is_test, state, day }) => is_test && state === 'AHEAD' && day !== page.race_day), isMissed = lastTest?.state === 'NOT REACHED';
+  const passing = above.filter(({ passes }) => passes), asked = tracks.map(track => track.asked.toFixed(1));
+  const said = [
+    ...(lastTest ? [`Your last test, on ${inWords(dateOfRung(lastTest))}, was ${isMissed ? 'slower than' : 'as fast as'} the line to ${goal} asked for.`] : []),
+    `You run ${listed(tracks.map(({ zone, kmh }) => `${zoneInWords(zone)} at ${kmh.toFixed(1)} km/h`))}, and the line to ${goal} asks for ${listed(asked)} today.`,
+    ...(passing.length ? [`It goes up every week. At the same speed${passing.length > 1 ? 's' : ''} you'd fall behind it on ${listed(passing.map(({ zone, passes }) => `${inWords(passes)} at ${zoneInWords(zone)}`))}.`] : []),
+    ...(nextTest ? [`Only ${testInWords(nextTest)} shows if your racing keeps up.`] : []),
+  ];
+  const answer = isMissed ? 'Not yet.' : behind.length ? 'Not quite.' : lastTest ? 'Yes.' : 'So far, yes.';
+  return el('div', { class: 'callout' }, el('b', {}, answer), el('p', {}, said.join(' ')));
+}
+
+/* What a runner on the line trains at, under the sessions that were run and those still to come. */
+function drawTrackChart(host, track, speeds, first, span) {
+  const { zone, line, recent, ahead } = track, end = line.at(-1)[0], height = 172, left = 34, right = 10, top = 22, bottom = 22;
+  const { svg, width } = chart(host, height, `${zone} speed on the way to ${page.ladder.goal}`);
+  const low = Math.min(line[0][1], ...recent.map(({ kmh }) => Number(kmh))) - .1;
+  const x = iso => left + daysBetween(first, iso) / daysBetween(first, end) * (width - left - right);
+  const y = kmh => height - bottom - (kmh - low) / span * (height - top - bottom);
+  for (const tick of ticks(low, low + span, [.5], 5)) {
+    svg.append(svgEl('line', { x1: left, x2: width - right, y1: y(tick), y2: y(tick), class: 'grid' }), svgEl('text', { x: 0, y: y(tick) + 4 }, tick.toFixed(1)));
+  }
+  for (let iso = first; iso <= end; iso = addDays(iso, 1)) {
+    if (iso.endsWith('-01') && x(iso) + 24 < width) svg.append(svgEl('text', { x: x(iso), y: height - 4 }, MONTHS[toDate(iso).getMonth()]));
+  }
+  for (const test of page.ladder.rungs.filter(({ is_test, state }) => is_test && state === 'AHEAD')) {
+    const on = dateOfRung(test), isLast = on === end;
+    svg.append(svgEl('line', { x1: x(on), x2: x(on), y1: top - 6, y2: height - bottom, class: 'front' }),
+      svgEl('text', { x: x(on) + (isLast ? right : 0), y: 11, 'text-anchor': isLast ? 'end' : 'middle' }, shortDate(on)));
+  }
+  svg.append(svgEl('path', { d: curve(line, x, y), class: 'curve', stroke: 'var(--plan)' }));
+  const ran = recent.map(({ day, what, kmh, peak_hr, isShort }) => ({ on: day, kmh: Number(kmh), what, peak_hr, isShort }));
+  const next = ahead.map((session, index) => ({ ...session, kmh: speeds[index] }));
+  const way = [...ran.slice(-1), ...next].map(({ on, kmh }) => [on, kmh]);
+  svg.append(svgEl('path', { d: curve(way, x, y), class: 'curve', stroke: 'var(--change)', 'stroke-opacity': .5 }));
+  for (const { on, kmh, peak_hr } of [...ran, ...next]) {
+    svg.append(svgEl('circle', {
+      cx: x(on), cy: y(kmh), r: 4.5, 'stroke-width': 2,
+      fill: peak_hr ? 'var(--change)' : 'var(--card)', stroke: peak_hr ? 'var(--card)' : 'var(--change)',
+    }));
+  }
+  for (const { on, kmh } of next.slice(-1)) {
+    svg.append(svgEl('text', { x: x(on) + 5, y: y(kmh) - 10, 'text-anchor': 'end', class: 'value halo' }, kmh.toFixed(1)));
+  }
+  const labelled = addDays(end, -Math.ceil(38 * daysBetween(first, end) / (width - left - right)));  // where the label starts
+  svg.append(svgEl('text', { x: x(end) - 6, y: y(speedOnLine(line, labelled)) + 18, 'text-anchor': 'end', class: 'value halo' }, tenth(line.at(-1)[1]).toFixed(1)));
+  const cursor = svg.appendChild(svgEl('line', { y1: top, y2: height - bottom, class: 'cursor' })), every = [...ran, ...next];
+  onHover(svg, (event, across) => {
+    const { on, what, kmh, peak_hr, isShort, asked_kmh } = every.reduce((best, each) => Math.abs(x(each.on) - across) < Math.abs(x(best.on) - across) ? each : best);
+    cursor.setAttribute('x1', x(on));
+    cursor.setAttribute('x2', x(on));
+    cursor.style.visibility = 'visible';
+    const left = isShort ? ', but not every rep was finished' : Number(peak_hr) <= track.room_hr ? ', so there was room' : '';
+    const beats = Number(peak_hr) ? `Heart rate up to ${peak_hr}${left}` : 'No usable heart rate';
+    showTip(event, [longDate(on), `${what} at ${kmh.toFixed(1)} km/h`, peak_hr ? beats : `The line asks for ${asked_kmh.toFixed(1)}`]);
+  }, () => { cursor.style.visibility = ''; });
+}
+
+/* What the sessions ahead have to do, and what they lead to if some of them go well. */
+function drawTrackPart(host, track, first, span) {
+  const { step_kmh, until } = page.track, { zone, next_kmh, ahead, measured, wentWell } = track, name = zoneInWords(zone);
+  const part = host.appendChild(el('div', { class: 'part' })), most = ahead.length - 1, test = testInWords({ day: until });
+  if (most < 0) {
+    part.append(el('h3', {}, zone), el('p', { class: 'note' }, `No ${name} session is left before ${test}.`));
+    return;
+  }
+  const fewest = fewestGood(next_kmh, ahead, step_kmh), last = ahead.at(-1);
+  const title = fewest === null ? `${zone}: the line gets ahead of you`
+    : fewest ? `${zone}: ${most > 1 ? `${fewest} of your next ${most}` : 'your next session'} ${fewest > 1 ? 'have' : 'has'} to go well`
+    : `${zone}: ${next_kmh.toFixed(1)} is enough for now`;
+  const why = fewest ? `${fewest > 1 ? 'Spread out, they keep' : 'It keeps'} you on the line until ${test}.`
+    : fewest === 0 ? `Your last ${name} session before ${test} is on ${inWords(last.on)}, when the line asks for ${last.asked_kmh.toFixed(1)}.`
+    : most ? `Even if every session before ${test} goes well.`
+    : `One ${name} session is left before ${test}.`;
+  const soFar = measured > 1 ? ` ${wentWell} of your last ${measured} went well.` : '';
+  const chosen = Math.min(most, goingWell[zone] ?? fewest ?? most);
+  const text = el('output'), result = el('p', { class: 'caption', role: 'status' }), plot = el('div');
+  /* The mark on the slider is where the line is met, as on the others. */
+  const mark = fewest === null ? 'background: none' : `background-position-x: calc(12px + (100% - 24px) * ${fewest / most})`;
+  const slider = el('input', { type: 'range', min: 0, max: most, value: chosen, style: mark });
+  const show = () => {
+    const good = Number(slider.value), speeds = speedsAhead(next_kmh, ahead, step_kmh, good), behind = firstBehind(ahead, speeds);
+    const top = Math.max(...speeds), reached = ahead[speeds.indexOf(top)].on;
+    text.textContent = `${good} of ${most}`;
+    slider.setAttribute('aria-valuetext', text.textContent);
+    result.textContent = behind ? `You fall behind the line on ${inWords(behind.on)}: it asks for ${behind.asked_kmh.toFixed(1)}, and you'd run ${speeds[ahead.indexOf(behind)].toFixed(1)}.`
+      : `Every session is on the line or above it. You run ${top.toFixed(1)} km/h from ${inWords(reached)}.`;
+    plot.replaceChildren();
+    drawTrackChart(plot, track, speeds, first, span);
+  };
+  slider.oninput = () => { goingWell[zone] = Number(slider.value); show(); };
+  part.append(el('h3', {}, title), el('p', { class: 'note' }, why + soFar),
+    ...(most ? [el('div', { class: 'controls' }, el('label', {}, el('span', {}, 'If this many go well ', text), slider))] : []), plot, result);
+  show();
+}
+
+function drawTrack() {
+  const isOver = today >= page.race_day;  // in a page from before the race
+  byId('track').hidden = isOver;
+  if (isOver) return;
+  const zones = page.track.zones.map(trackOf), host = byId('track-shown');
+  const first = zones.flatMap(({ recent }) => recent.map(({ day }) => day)).concat(today).sort()[0];
+  const tracks = zones.map(track => ({ ...track, line: lineFrom(track.line, first) }));
+  const heights = tracks.map(({ line, recent, ahead }) => {
+    const speeds = [...line.map(([, kmh]) => kmh), ...recent.map(({ kmh }) => Number(kmh)), ...ahead.map(({ top_kmh }) => top_kmh)];
+    return Math.max(...speeds) - Math.min(...speeds);
+  });
+  const rooms = tracks.map(({ zone, room_hr }) => `${room_hr} at ${zoneInWords(zone)}`);
+  host.replaceChildren(trackAnswer(tracks), el('p', { class: 'note part' },
+    `A session goes well when you finish every rep with heart rate no higher than ${listed(rooms)}. The next one then goes up ${page.track.step_kmh} km/h.`));
+  for (const track of tracks) drawTrackPart(host, track, first, Math.max(...heights) + .2);
+  host.append(el('p', { class: 'caption' }, `Filled dots are sessions you ran, open dots are still to come. The blue line is what a runner on the way to ${page.ladder.goal} trains at.`));
+}

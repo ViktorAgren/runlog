@@ -139,9 +139,9 @@ def test_build_page_numbers_the_weeks_and_counts_what_is_done() -> None:
     ]
 
 
-def _threshold_run(day: date) -> WorkoutDetail:
+def _threshold_run(day: date, count: int = 3) -> WorkoutDetail:
     rep, jog = _lap(480, 1684.0, 165.0, 171.0), _lap(90, 200.0, 150.0, 160.0)
-    laps = (_lap(900, 2500.0), *[rep, jog] * 3, _lap(600, 1500.0))
+    laps = (_lap(900, 2500.0), *[rep, jog] * count, _lap(600, 1500.0))
     return replace(_detail(laps), day=day)
 
 
@@ -375,6 +375,20 @@ def test_build_page_lets_a_speed_follow_the_line_past_its_range() -> None:
         "Finish every rep with heart rate at 170 or lower, and the next session goes "
         "to 13.0 km/h."
     )
+
+
+def test_build_page_shows_whether_speeds_keep_up_with_the_line() -> None:
+    coaching = replace(
+        _NO_COACHING, speeds=(_speed("Threshold", 21, 12.8),), road=build_road()
+    )
+    run = _threshold_run(date(2026, 7, 14), count=2)
+    page = _page(run, plan=_PLAN + _LATER, coaching=coaching)
+    without = _page(run, plan=_PLAN + _LATER, coaching=replace(coaching, road=None))
+    assert page.track is not None and without.track is None
+    assert [
+        (each.zone, each.cut_short, [session.day.day for session in each.ahead])
+        for each in page.track.zones
+    ] == [("Threshold", (date(2026, 7, 14),), [21, 30])]
 
 
 def test_build_page_steps_up_in_a_range_that_is_not_in_the_plan_yet() -> None:

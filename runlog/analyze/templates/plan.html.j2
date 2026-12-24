@@ -299,6 +299,12 @@
         <p class="caption">{{ page.line.note }}</p>
         <div id="line"></div>
       </article>
+      {% if page.track %}
+      <article class="card" id="track">
+        <h3>Are you on track?</h3>
+        <div id="track-shown"></div>
+      </article>
+      {% endif %}
       {% if page.ladder.decision %}
       <article class="card">
         <h3 id="decision-title"></h3>
@@ -970,6 +976,8 @@ function drawDecision() {
   drawPacing(decision, index);
 }
 
+{% include "on_track.js.j2" %}
+
 {% include "then_and_now.js.j2" %}
 
 {% include "work.js.j2" %}
@@ -1134,6 +1142,7 @@ function drawAll() {
   if (page.ladder && byId('checkpoints').clientWidth) {
     drawLadder();
     drawLine();
+    if (page.track) drawTrack();
     if (page.ladder.decision) drawDecision();
   }
   if (page.progress && byId('progress').clientWidth) {

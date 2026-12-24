@@ -101,9 +101,10 @@ instead and prints status; add `--report` to regenerate the report.
   race morning. To show whether you are getting faster, it races your tests against a
   runner at goal pace, and lays the heart rate of your last workout of each kind over an
   earlier one's. It also shows the weeks of running behind every test, those still planned
-  included: hours, and minutes at 12 km/h or faster. Tap a day you can't run, and the week
-  moves around it: a day between the hard runs, easy running first to go, and the load
-  ratio kept under its limit.
+  included: hours, and minutes at 12 km/h or faster. And it says whether your threshold
+  and VO2 speeds keep up with the line to the goal, and how many of the next sessions have
+  to go well for that. Tap a day you can't run, and the week moves around it: a day between
+  the hard runs, easy running first to go, and the load ratio kept under its limit.
   `--since DATE` limits the window, `--weeks N` the summary length,
   `--min-distance KM` drops aborted starts, and `--hr-max BPM` overrides the
   configured max.
