@@ -186,6 +186,38 @@ def test_canonical_quarantines_corrupted_runs(conn: sqlite3.Connection) -> None:
     assert (len(runs), metrics.quarantined_count(conn)) == (1, 1)
 
 
+def test_canonical_keeps_a_run_by_its_sound_recording(
+    conn: sqlite3.Connection,
+) -> None:
+    when = datetime(2026, 6, 1, 7, tzinfo=UTC)
+    apple = _add_run(conn, when, source="apple_health")
+    strava = store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="strava",
+                source_id=SourceId("s:never-stopped"),
+                sport_type="Run",
+                start_time_utc=when,
+                distance_m=5000.0,
+                moving_s=1500,
+            ),
+            stream=(
+                StreamPoint(offset_s=0, distance_m=0.0),
+                StreamPoint(offset_s=80_000, distance_m=5000.0),
+            ),
+        ),
+    )
+    store.insert_link(conn, strava, apple, 1.0)
+
+    runs = metrics.canonical_run_activities(conn)
+
+    assert ([run.activity_id for run in runs], metrics.quarantined_count(conn)) == (
+        [apple],
+        0,
+    )
+
+
 def test_canonical_inherits_dynamics_from_dropped_apple_twin(
     conn: sqlite3.Connection,
 ) -> None:

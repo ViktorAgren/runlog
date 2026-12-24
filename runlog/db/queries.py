@@ -59,6 +59,13 @@ def _has_laps(conn: sqlite3.Connection, candidate: int) -> bool:
     )
 
 
+def _is_sound(conn: sqlite3.Connection, candidate: int) -> bool:
+    row = conn.execute(
+        "SELECT quality_flags FROM activities WHERE id = ?", (candidate,)
+    ).fetchone()
+    return row is not None and not quality.is_quarantined(row["quality_flags"])
+
+
 def _cluster_order(conn: sqlite3.Connection, activity_id: ActivityId) -> list[int]:
     """Cluster members nearest-first (BFS over links from ``activity_id``).
 
@@ -88,10 +95,15 @@ def stream_bearing_id(conn: sqlite3.Connection, activity_id: ActivityId) -> Acti
     back to a twin that has one. When one twin holds the stream and another the lap
     structure (e.g. an Apple long run with the trace but no laps, and its Strava
     FIT twin with both), prefer the twin carrying both so the detail view's trace
-    and interval overlay come from one recording. Returns a single id per physical
-    run (the canonical row is already deduped), so no stream is counted twice.
+    and interval overlay come from one recording. A corrupted twin never lends its
+    stream. Returns a single id per physical run (the canonical row is already
+    deduped), so no stream is counted twice.
     """
-    order = _cluster_order(conn, activity_id)
+    order = [
+        candidate
+        for candidate in _cluster_order(conn, activity_id)
+        if _is_sound(conn, candidate)
+    ]
     for candidate in order:
         if _has_stream(conn, candidate) and _has_laps(conn, candidate):
             return ActivityId(candidate)

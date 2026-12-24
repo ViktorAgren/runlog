@@ -14,7 +14,7 @@ import logging
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
-from runlog.db import queries
+from runlog.db import quality, queries
 
 if TYPE_CHECKING:
     import sqlite3
@@ -69,6 +69,8 @@ def dedup_clusters(
 ) -> tuple[set[int], dict[int, dict[str, float]]]:
     """Cluster the same physical run across sources and pick one canonical row.
 
+    A corrupted recording is only picked when the run has no other.
+
     Returns the ids to drop (every non-canonical cluster member) and, per kept
     canonical id, the running-dynamics and cadence values inherited from its
     dropped twins.
@@ -90,19 +92,23 @@ def dedup_clusters(
     clusters = _connected_components(edges)
     nodes = {node for cluster in clusters for node in cluster}
     placeholders = queries.in_placeholders(len(nodes))
+    rows = conn.execute(
+        f"SELECT id, source, is_indoor, quality_flags FROM activities "
+        f"WHERE id IN ({placeholders})",
+        tuple(nodes),
+    ).fetchall()
     meta = {
-        int(row["id"]): (str(row["source"]), bool(row["is_indoor"]))
-        for row in conn.execute(
-            f"SELECT id, source, is_indoor FROM activities "
-            f"WHERE id IN ({placeholders})",
-            tuple(nodes),
-        )
+        int(row["id"]): (str(row["source"]), bool(row["is_indoor"])) for row in rows
+    }
+    corrupted = {
+        int(row["id"]) for row in rows if quality.is_quarantined(row["quality_flags"])
     }
     inheritable = _twin_values(conn, nodes)
     superseded: set[int] = set()
     inherited: dict[int, dict[str, float]] = {}
     for cluster in clusters:
-        canonical = _pick_canonical(cluster, meta)
+        sound = [node for node in cluster if node not in corrupted]
+        canonical = _pick_canonical(sound or cluster, meta)
         twins = [node for node in cluster if node != canonical]
         superseded.update(twins)
         merged: dict[str, float] = {}

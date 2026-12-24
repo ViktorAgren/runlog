@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from runlog.analyze import dedup, zones
 from runlog.db import queries
-from runlog.db.quality import MAX_RUN_HR, MIN_RUN_HR, QUARANTINE_FLAGS
+from runlog.db.quality import MAX_RUN_HR, MIN_RUN_HR, is_quarantined
 from runlog.domain import ActivityId, Source
 
 if TYPE_CHECKING:
@@ -148,7 +148,7 @@ def canonical_run_activities(
     ):
         if int(row["id"]) in superseded:
             continue
-        if _is_quarantined(row["quality_flags"]):
+        if is_quarantined(row["quality_flags"]):
             continue  # corrupted stream (implausible pace / paused / fragment)
         distance_m = row["distance_m"]
         if distance_m is not None and distance_m / 1000 < min_distance_km:
@@ -192,19 +192,16 @@ def canonical_run_activities(
     return [r for r in runs if int(r.activity_id) not in drop] if drop else runs
 
 
-def _is_quarantined(flags: str | None) -> bool:
-    return flags is not None and bool(set(flags.split(",")) & QUARANTINE_FLAGS)
-
-
 def quarantined_count(
     conn: sqlite3.Connection, sports: Sequence[str] = _RUN_SPORTS
 ) -> int:
-    """How many running activities are excluded from analytics as data errors."""
+    """How many runs are excluded from analytics as data errors."""
+    superseded, _inherited = dedup.dedup_clusters(conn)
     placeholders = queries.in_placeholders(len(sports))
     return sum(
-        _is_quarantined(row["quality_flags"])
+        is_quarantined(row["quality_flags"]) and int(row["id"]) not in superseded
         for row in conn.execute(
-            f"SELECT quality_flags FROM activities "
+            f"SELECT id, quality_flags FROM activities "
             f"WHERE sport_type IN ({placeholders}) AND quality_flags IS NOT NULL",
             tuple(sports),
         )

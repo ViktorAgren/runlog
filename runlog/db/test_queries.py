@@ -157,6 +157,17 @@ def test_stream_bearing_id_prefers_the_twin_holding_both_stream_and_laps() -> No
     assert queries.stream_bearing_id(conn, runna) == strava
 
 
+def test_stream_bearing_id_never_borrows_corrupted_points() -> None:
+    conn = _memory_db()
+    never_stopped = (
+        StreamPoint(offset_s=0, distance_m=0.0),
+        StreamPoint(offset_s=80_000, distance_m=300.0),
+    )
+    apple = _add_activity(conn, "apple_health", "a:5")  # sound, but without points
+    _link(conn, _add_activity(conn, "strava", "s:5", never_stopped), apple)
+    assert queries.stream_bearing_id(conn, apple) == apple
+
+
 def test_stream_bearing_id_prefers_own_stream_else_itself() -> None:
     conn = _memory_db()
     stream = tuple(

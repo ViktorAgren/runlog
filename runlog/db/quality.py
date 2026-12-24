@@ -47,6 +47,11 @@ MAX_RUN_CADENCE = 260.0
 _SPM_FLOOR = 120.0
 
 
+def is_quarantined(flags: str | None) -> bool:
+    """Whether an activity's stored flags make it unusable for analytics."""
+    return flags is not None and bool(set(flags.split(",")) & QUARANTINE_FLAGS)
+
+
 def plausible_hr(hr: float | None) -> float | None:
     """The HR sample if physiologically plausible, else None (a dropout)."""
     return hr if hr is not None and MIN_RUN_HR <= hr <= MAX_RUN_HR else None
