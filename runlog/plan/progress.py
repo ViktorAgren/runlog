@@ -183,15 +183,16 @@ def lap_splits(
     real structure worth showing (an easy block into a marathon-pace finish, or a
     warm-up and effort), even when it is not a full interval set.
 
-    Per-lap max HR is recovered by slicing the HR stream at the laps' cumulative
-    end times, since the ``laps`` table stores only the average.
+    The laps come from the recording that carries the stream. Per-lap max HR is
+    recovered by slicing the HR stream at the laps' cumulative end times, since the
+    ``laps`` table stores only the average.
     """
     rows = conn.execute(
         """
         SELECT lap_index, elapsed_s, distance_m, avg_pace_s_per_km, avg_hr
         FROM laps WHERE activity_id = ? ORDER BY lap_index
         """,
-        (int(run.activity_id),),
+        (int(queries.stream_bearing_id(conn, run.activity_id)),),
     ).fetchall()
     if len(rows) < 2:
         return ()

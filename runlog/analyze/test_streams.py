@@ -178,8 +178,8 @@ def test_full_stream_reads_a_linked_twins_trace() -> None:
                 source_id=SourceId("a:1"),
                 sport_type="Run",
                 start_time_utc=datetime(2026, 6, 1, 7, tzinfo=UTC),
-                distance_m=30.0,
-                moving_s=10,
+                distance_m=300.0,
+                moving_s=100,
             ),
             stream=tuple(
                 StreamPoint(offset_s=i, distance_m=float(i) * 3.0, velocity_mps=3.0)

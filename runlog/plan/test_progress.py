@@ -10,7 +10,14 @@ import pytest
 from runlog.analyze import metrics
 from runlog.analyze.analytics import EffortRecord
 from runlog.db import store
-from runlog.domain import Activity, ActivityRecord, Lap, SourceId, StreamPoint
+from runlog.domain import (
+    Activity,
+    ActivityId,
+    ActivityRecord,
+    Lap,
+    SourceId,
+    StreamPoint,
+)
 from runlog.plan.progress import (
     IntervalGroup,
     IntervalSummary,
@@ -113,12 +120,12 @@ def _add_structured_run(conn: sqlite3.Connection, when: datetime) -> None:
 
 def _add_run_with_laps(
     conn: sqlite3.Connection, when: datetime, laps: tuple[Lap, ...]
-) -> None:
+) -> ActivityId:
     stream = tuple(
         StreamPoint(offset_s=i, distance_m=float(i) * 3.0, hr=150.0)
         for i in range(0, 400)
     )
-    store.store_record(
+    return store.store_record(
         conn,
         ActivityRecord(
             activity=Activity(
@@ -169,6 +176,40 @@ def test_workout_detail_surfaces_a_two_lap_split(conn: sqlite3.Connection) -> No
     detail = workout_detail(conn, run, hr_max=190.0)
 
     assert [lap.index for lap in detail.laps] == [0, 1]
+
+
+def test_workout_detail_takes_the_laps_of_the_recording_with_the_points(
+    conn: sqlite3.Connection,
+) -> None:
+    when = datetime(2026, 7, 9, 7, tzinfo=UTC)
+    laps = (
+        Lap(lap_index=0, elapsed_s=200, distance_m=600.0, avg_pace_s_per_km=333.0),
+        Lap(lap_index=1, elapsed_s=100, distance_m=400.0, avg_pace_s_per_km=250.0),
+    )
+    strava = _add_run_with_laps(conn, when, laps)
+    runna = store.store_record(
+        conn,
+        ActivityRecord(
+            activity=Activity(
+                source="runna",
+                source_id=SourceId("r:1"),
+                sport_type="Run",
+                start_time_utc=when,
+                distance_m=1000.0,
+                moving_s=300,
+                is_indoor=True,
+            )
+        ),
+    )
+    store.insert_runna_link(conn, runna, strava, 1.0)
+    run = metrics.canonical_run_activities(conn, min_distance_km=0.0)[0]
+
+    detail = workout_detail(conn, run, hr_max=190.0)
+
+    assert (run.activity_id, [lap.distance_m for lap in detail.laps]) == (
+        runna,
+        [600.0, 400.0],
+    )
 
 
 def test_workout_detail_drops_a_lone_whole_run_lap(conn: sqlite3.Connection) -> None:

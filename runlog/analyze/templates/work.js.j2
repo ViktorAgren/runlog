@@ -1,0 +1,184 @@
+/* ---- The work behind each test ---- */
+
+const WEEKS_BEFORE = 6;
+let shownWork = null;
+
+/* Every week from the first run to the end of the plan: what was run, and what the plan has left.
+   How much of an outlined week is fast isn't known until its sessions are written. */
+function workByWeek(ran, arranged, through) {
+  const none = { toRun: 0, toRunFast: 0 }, found = new Map(ran.map(week => [week.monday, { ...week, ...none }]));
+  const weekOf = monday => found.get(monday) || { monday, minutes: 0, fast: 0, ...none };
+  for (const { week, slots } of arranged) {
+    if (addDays(week.monday, 6) <= through) continue;
+    const now = weekOf(week.monday), ahead = slots.filter(({ iso, day }) => iso > through && day);
+    const left = of => ahead.reduce((sum, slot) => sum + of(slot), 0);
+    found.set(week.monday, {
+      ...now,
+      toRun: week.is_outlined ? Math.max(0, week.minutes - now.minutes) : left(slot => slot.minutes),
+      toRunFast: week.is_outlined ? null : left(slot => slot.day.fast),
+    });
+  }
+  const mondays = [...found.keys()].sort(), count = daysBetween(mondays[0], mondays.at(-1)) / 7 + 1;
+  return Array.from({ length: count }, (_, index) => weekOf(addDays(mondays[0], 7 * index)));
+}
+
+/* The average of the full weeks before the one a test is in. None if they reach back into the
+   first week, because the runs can start in the middle of that. */
+function workBefore(weeks, iso) {
+  const at = Math.floor(daysBetween(weeks[0].monday, iso) / 7);
+  if (at <= WEEKS_BEFORE) return null;
+  const before = weeks.slice(at - WEEKS_BEFORE, at), from = before[0].monday;
+  const average = of => before.reduce((sum, week) => sum + of(week), 0) / WEEKS_BEFORE;
+  return {
+    from,
+    to: addDays(from, 7 * WEEKS_BEFORE),
+    hours: (average(week => week.minutes + week.toRun) / 60).toFixed(1),
+    fast: before.some(week => week.toRunFast === null) ? null : Math.round(average(week => week.fast + week.toRunFast)),
+    isRun: before.every(week => !week.toRun),
+  };
+}
+
+const amount = ({ hours, fast }) => `${hours} hours${fast === null ? '' : ` and ${fast} fast minutes`}`;
+
+function workSaid(rows) {
+  const next = rows.find(({ test }) => !test.is_run), best = rows.find(({ test }) => test.is_best);
+  if (!next) return '';
+  const lead = `In the ${WEEKS_BEFORE} weeks before ${inWords(next.on)} you ${next.isRun ? 'ran' : 'run'} ${amount(next)} a week.`;
+  return best ? `${lead} Before your best test so far, the ${best.test.what} on ${inWords(best.on)}, it was ${amount(best)}.` : lead;
+}
+
+/* The hard sessions of a week, as they were run or as they are planned. */
+function hardIn(monday) {
+  const sunday = addDays(monday, 6), said = (iso, what, kmh) => `${longDate(iso)}: ${what} at ${kmh}`;
+  const ran = page.before.filter(({ day }) => day >= monday && day <= sunday).map(({ day, what, kmh }) => said(day, what, kmh)).reverse();
+  const slots = arranged.find(({ week }) => week.monday === monday)?.slots || [];
+  const isAhead = ({ iso, day }) => iso > page.through && day && isHard(day) && !['Test', 'Race'].includes(day.kind);
+  return [...ran, ...slots.filter(isAhead).map(({ iso, day }) => said(iso, day.work, day.kmh))];
+}
+
+/* The tests above the hours and the fast minutes of every week, all along the same dates. */
+function drawWorkChart(host, weeks, tests, shown) {
+  const { distance, fast_pace } = page.work, width = host.clientWidth, left = 34, right = 8, cursors = [];
+  const slot = (width - left - right) / weeks.length, wide = slot - (slot > 8 ? 2 : 1);
+  const x = iso => left + daysBetween(weeks[0].monday, iso) / 7 * slot;
+  const line = (svg, value, y, text) => svg.append(
+    svgEl('line', { x1: left, x2: width - right, y1: y(value), y2: y(value), class: 'grid' }),
+    svgEl('text', { x: 0, y: y(value) + 4 }, text));
+
+  /* A part of the chart with the chosen test's weeks shaded, down to its floor. */
+  function panel(caption, height, floor, draw) {
+    host.append(el('p', { class: 'caption' }, caption));
+    const { svg } = chart(host, height, caption);
+    svg.append(svgEl('rect', { x: x(shown.from), y: 0, width: x(shown.to) - x(shown.from), height: floor, class: 'span' }));
+    draw(svg);
+    cursors.push(svg.appendChild(svgEl('line', { y1: 0, y2: floor, class: 'cursor' })));
+  }
+
+  function drawDots(svg, height) {
+    const times = [...tests.map(({ test }) => test.worth_s), ...page.line.points.map(([, seconds]) => seconds)];
+    const fastest = Math.min(...times), slowest = Math.max(...times);
+    const y = seconds => 20 + (seconds - fastest) / (slowest - fastest) * (height - 32);
+    for (const tick of ticks(fastest, slowest, [120, 300, 600], 4)) line(svg, tick, y, clock(tick));
+    svg.append(svgEl('path', { d: curve(page.line.points, x, y), class: 'curve', stroke: 'var(--plan)', 'stroke-opacity': .45 }));
+    for (const { test, on } of tests) {
+      const isShown = test === shown.test, tone = test.was_held_back ? 'var(--sub)' : 'var(--plan)', isLate = x(on) > width * .7;
+      svg.append(svgEl('circle', {
+        cx: x(on), cy: y(test.worth_s), r: isShown ? 6.5 : 5, 'stroke-width': 2,
+        fill: test.is_run ? tone : 'var(--card)', stroke: isShown ? 'var(--ink)' : test.is_run ? 'var(--card)' : tone,
+      }));
+      if (isShown || test === tests.at(-1).test) {
+        svg.append(svgEl('text', {
+          x: x(on) + (isLate ? -10 : 10), y: y(test.worth_s) + (test.is_run ? 5 : -7),
+          'text-anchor': isLate ? 'end' : 'start', class: 'value halo',
+        }, clock(test.worth_s)));
+      }
+    }
+  }
+
+  function drawBars(svg, floor, steps, { ran, toRun, average }) {
+    const most = Math.max(1, ...weeks.map(week => ran(week) + toRun(week))), y = value => floor - value / most * (floor - 20);
+    for (const tick of ticks(0, most, steps, 4)) line(svg, tick, y, tick);
+    for (const week of weeks) {
+      const isIn = week.monday >= shown.from && week.monday < shown.to, at = x(week.monday);
+      const bar = (from, to, opacity) => {
+        if (to <= from) return;
+        const round = Math.min(2, y(from) - y(to));
+        svg.append(svgEl('path', {
+          d: `M${at} ${y(from)}V${y(to) + round}q0 ${-round} ${round} ${-round}h${wide - 2 * round}q${round} 0 ${round} ${round}V${y(from)}Z`,
+          fill: isIn ? 'var(--plan)' : 'var(--sub)', 'fill-opacity': opacity,
+        }));
+      };
+      bar(0, ran(week), isIn ? 1 : .5);
+      bar(ran(week), ran(week) + toRun(week), isIn ? .45 : .22);
+    }
+    svg.append(svgEl('text', { x: (x(shown.from) + x(shown.to)) / 2, y: 13, 'text-anchor': 'middle', class: 'value halo' }, average));
+  }
+
+  /* The months, as far as their names fit next to each other. */
+  function drawMonths(svg, height) {
+    const end = addDays(weeks.at(-1).monday, 6), room = 28;
+    let free = left;
+    for (let iso = weeks[0].monday; iso <= end; iso = addDays(iso, 1)) {
+      if (!iso.endsWith('-01') || x(iso) < free || x(iso) + room > width) continue;
+      svg.append(svgEl('text', { x: x(iso), y: height - 3 }, MONTHS[toDate(iso).getMonth()]));
+      free = x(iso) + room;
+    }
+  }
+
+  panel(`Your tests, as a ${distance} time`, 118, 118, svg => drawDots(svg, 118));
+  panel('Hours a week', 92, 90, svg => drawBars(svg, 90, [2, 5, 10], {
+    ran: week => week.minutes / 60, toRun: week => week.toRun / 60, average: shown.hours,
+  }));
+  panel(`Minutes a week at ${fast_pace} per km or faster`, 110, 92, svg => {
+    drawBars(svg, 92, [30, 60], { ran: week => week.fast, toRun: week => week.toRunFast || 0, average: shown.fast ?? '–' });
+    drawMonths(svg, 110);
+  });
+
+  onHover(host, (event, across) => {
+    const week = weeks[Math.min(weeks.length - 1, Math.max(0, Math.floor((across - left) / slot)))], sunday = addDays(week.monday, 6);
+    for (const cursor of cursors) {
+      cursor.setAttribute('x1', x(week.monday) + wide / 2);
+      cursor.setAttribute('x2', x(week.monday) + wide / 2);
+      cursor.style.visibility = 'visible';
+    }
+    const state = !week.toRun ? '' : week.minutes ? ', partly planned' : ', planned';
+    const fast = week.toRunFast === null ? '' : `, ${Math.round(week.fast + week.toRunFast)} min fast`;
+    showTip(event, [
+      `Week of ${shortDate(week.monday)}${state}`,
+      `${((week.minutes + week.toRun) / 60).toFixed(1)} h${fast}`,
+      ...hardIn(week.monday),
+      ...tests.filter(({ on }) => on >= week.monday && on <= sunday).map(({ test, on }) => `${longDate(on)}: ${test.what}`),
+    ]);
+  }, () => cursors.forEach(cursor => { cursor.style.visibility = ''; }));
+}
+
+function drawWork() {
+  const { tests: all, fast_kmh, fast_pace } = page.work, weeks = workByWeek(page.work.weeks, arranged, page.through);
+  const tests = all.map(test => ({ test, on: test.is_run ? test.day : dateOfRung(test) }));
+  const rows = tests.map(each => ({ ...each, ...workBefore(weeks, each.on) })).filter(row => row.from);
+  byId('work').hidden = !rows.length;
+  if (!rows.length) return;
+  const shown = rows.find(({ test }) => test === shownWork) || rows.find(({ test }) => !test.is_run) || rows.at(-1);
+  const said = workSaid(rows), host = byId('work-shown');
+  const legend = [
+    ...(weeks.some(week => week.toRun) ? ['Pale bars and open dots are still to come.'] : []),
+    ...(all.some(test => test.was_held_back) ? ['A grey dot is a test you didn’t run all-out.'] : []),
+  ];
+  const listRow = row => {
+    const { test, on, fast, hours, isRun } = row, number = text => el('span', { class: `num${isRun ? '' : ' planned'}` }, text);
+    return el('button', {
+      class: 'past', 'aria-pressed': row === shown, 'aria-label': `The ${WEEKS_BEFORE} weeks before ${longDate(on)}, ${test.what}: ${amount(row)} a week`,
+      onclick: () => { shownWork = test; drawWork(); },
+    }, el('span', {}, shortDate(on)), el('span', {}, test.what, ...(test.note ? [el('small', {}, test.note)] : [])), number(hours), number(fast ?? '–'));
+  };
+  redraw(host, () => {
+    host.replaceChildren(...(said ? [el('p', { class: 'callout' }, said)] : []));
+    drawWorkChart(host.appendChild(el('div', { class: 'part' })), weeks, tests, shown);
+    host.append(
+      el('p', { class: 'caption' }, legend.join(' ')),
+      el('div', { class: 'part' },
+        el('div', { class: 'past head' }, el('span', {}, `The ${WEEKS_BEFORE} weeks before`), el('span', { class: 'num' }, 'Hours'), el('span', { class: 'num' }, 'Fast min')),
+        ...rows.map(listRow)),
+      el('p', { class: 'caption' }, `Averages per week, over the ${WEEKS_BEFORE} full weeks before the week of the test. Fast is ${fast_kmh} km/h (${fast_pace} per km) or faster, for at least a minute.`));
+  });
+}
