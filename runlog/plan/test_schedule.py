@@ -291,6 +291,22 @@ def test_is_hr_capped_only_with_a_ceiling_and_no_floor(hr: str, capped: bool) ->
 
 
 @pytest.mark.parametrize(
+    ("low_s", "reach_kmh", "expected"),
+    [
+        pytest.param(280.0, None, 280.0, id="nothing to reach for"),
+        pytest.param(280.0, 12.0, 280.0, id="the range goes further"),
+        pytest.param(280.0, 15.0, 240.0, id="past the range"),
+        pytest.param(None, 15.0, None, id="by feel"),
+    ],
+)
+def test_fastest_s_goes_past_the_range_as_far_as_the_reach(
+    low_s: float | None, reach_kmh: float | None, expected: float | None
+) -> None:
+    session = replace(_session("60 min"), pace_low_s=low_s, reach_kmh=reach_kmh)
+    assert session.fastest_s == expected
+
+
+@pytest.mark.parametrize(
     ("description", "minutes"),
     [
         ("WU 15 min + 4×[6 min T · 90 s jog] + CD 10 min · ~55 min", 55.0),

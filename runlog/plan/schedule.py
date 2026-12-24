@@ -110,6 +110,16 @@ class PlannedSession:
     description: str
     is_rest: bool
     is_race: bool
+    # The speed training may get to before the next test, which can be past the pace
+    # range. It comes from the line to the goal, not from the plan's text.
+    reach_kmh: float | None = None
+
+    @property
+    def fastest_s(self) -> float | None:
+        """The fastest pace it may be run at, s/km."""
+        if self.pace_low_s is None or self.reach_kmh is None:
+            return self.pace_low_s
+        return min(self.pace_low_s, 3600 / self.reach_kmh)
 
     @property
     def rep_set(self) -> RepSet | None:

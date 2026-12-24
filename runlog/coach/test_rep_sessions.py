@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -62,6 +63,19 @@ def test_thread_of(kmh: float, planned_on: int | None, expected: Thread | None) 
     plan = _schedule()
     planned = plan.session_on(date(2026, 7, planned_on)) if planned_on else None
     assert rep_sessions.thread_of(3600 / kmh, planned, plan) == expected
+
+
+@pytest.mark.parametrize(
+    ("reach_kmh", "expected"), [(None, "VO2"), (13.8, "Threshold")]
+)
+def test_thread_of_a_session_that_went_past_its_range(
+    reach_kmh: float | None, expected: Thread
+) -> None:
+    plan = _schedule()
+    planned = plan.session_on(date(2026, 7, 14))
+    assert planned is not None
+    planned = replace(planned, reach_kmh=reach_kmh)
+    assert rep_sessions.thread_of(3600 / 14.1, planned, plan) == expected
 
 
 def _splits(laps: Sequence[tuple[int, float | None]]) -> tuple[LapSplit, ...]:

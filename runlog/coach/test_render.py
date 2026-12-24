@@ -44,6 +44,7 @@ _NEXT_SPEED = NextSpeed(
     zone="Threshold",
     day=date(2026, 7, 21),
     kmh=12.8,
+    is_past_range=False,
     reason="ROOM",
     proposed=None,
     ran_on=date(2026, 7, 14),
@@ -265,6 +266,22 @@ def test_render_last_full_card() -> None:
         "  hr        172-179 → peak 181  ABOVE BAND",
         "Efforts     1k 4:22 (PB 3:41) · 5k 24:58 PB!",
     ]
+
+
+def test_render_last_says_when_faster_is_fine() -> None:
+    grade = RepGrade(
+        planned=2,
+        full=2,
+        paces=(290.0, 290.0),
+        pace_s_per_km=290.0,
+        pace_verdict="WITHIN REACH",
+        peak_hr=176.0,
+        hr_verdict="IN BAND",
+    )
+    assert render.render_last(_last_card(_session(), grade)).splitlines()[5] == (
+        "  pace      4:55-5:09/km → 4:50  FASTER (fine, the line to your goal asks "
+        "for it)"
+    )
 
 
 _LONG_RUN = replace(

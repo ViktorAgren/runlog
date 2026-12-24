@@ -35,6 +35,7 @@ _ZONES: dict[Kind, str] = {
 }
 _PACE_WORDS: dict[PaceVerdict, str] = {
     "IN BAND": "",
+    "WITHIN REACH": "",
     "FASTER": "faster",
     "SLOWER": "slower",
 }
@@ -162,13 +163,13 @@ def _long_run_rules(session: PlannedSession, schedule: PlanSchedule) -> tuple[st
     )
 
 
-def _next_step(session: PlannedSession, middle: int, kmh: float | None) -> str:
+def _next_step(middle: int, kmh: float | None, top_kmh: float | None) -> str:
     """What the session decides about the speed of the one after it."""
-    if kmh is None or session.pace_low_s is None:
+    if kmh is None or top_kmh is None:
         return f"The aim is to finish every rep with heart rate at {middle} or lower."
-    up = progression.raised(kmh, session.pace_low_s)
+    up = progression.raised(kmh, top_kmh)
     if up is None:
-        return f"{kmh:.1f} km/h is the top of your pace range until the next test."
+        return f"{kmh:.1f} km/h is as fast as it goes until the next test."
     return (
         f"Finish every rep with heart rate at {middle} or lower, and the next session "
         f"goes to {up:.1f} km/h."
@@ -176,7 +177,7 @@ def _next_step(session: PlannedSession, middle: int, kmh: float | None) -> str:
 
 
 def _interval_rules(
-    kind: Kind, session: PlannedSession, schedule: PlanSchedule
+    kind: Kind, session: PlannedSession, schedule: PlanSchedule, top_kmh: float | None
 ) -> tuple[str, ...]:
     even = "Every rep at the same speed. Even beats fast."
     low, high = session.hr_low, session.hr_high
@@ -187,7 +188,7 @@ def _interval_rules(
         f"Heart rate should pass {low} by the {reached} rep. Over {high}, take "
         f"{progression.STEP_KMH} km/h off.",
         even,
-        _next_step(session, (low + high) // 2, schedule.belt_kmh(_ZONES[kind])),
+        _next_step((low + high) // 2, schedule.belt_kmh(_ZONES[kind]), top_kmh),
     )
 
 
@@ -200,7 +201,7 @@ def _race_rules(session: PlannedSession) -> tuple[str, ...]:
 
 
 def _how(
-    kind: Kind, session: PlannedSession, schedule: PlanSchedule
+    kind: Kind, session: PlannedSession, schedule: PlanSchedule, top_kmh: float | None
 ) -> tuple[str, ...]:
     match kind:
         case "Recovery" | "Easy":
@@ -208,7 +209,7 @@ def _how(
         case "Long run":
             return _long_run_rules(session, schedule)
         case "Threshold" | "VO2":
-            return _interval_rules(kind, session, schedule)
+            return _interval_rules(kind, session, schedule, top_kmh)
         case "Goal pace":
             return (
                 "Every rep at the same speed, with quick, light steps.",
@@ -227,8 +228,13 @@ def _how(
             assert_never(kind)
 
 
-def guide(session: PlannedSession, schedule: PlanSchedule) -> Guide | None:
-    """The words for a session, with its own numbers in them; None on a rest day."""
+def guide(
+    session: PlannedSession, schedule: PlanSchedule, top_kmh: float | None
+) -> Guide | None:
+    """The words for a session, with its own numbers in them; None on a rest day.
+
+    ``top_kmh`` is as fast as the next session of its kind may be, None after the last.
+    """
     kind = kind_of(session, schedule)
     if kind is None:
         return None
@@ -238,7 +244,7 @@ def guide(session: PlannedSession, schedule: PlanSchedule) -> Guide | None:
         purpose=_purpose(
             kind, f"{format_race_time(goal_s)}/km" if goal_s else "race pace"
         ),
-        how=_how(kind, session, schedule),
+        how=_how(kind, session, schedule, top_kmh),
         rpe=schedule.rpe(zone) if zone else None,
     )
 
@@ -248,9 +254,10 @@ def _pace_row(
 ) -> Compared:
     slow_is_fine = session.is_hr_capped and verdict == "SLOWER"
     off = _PACE_WORDS[verdict] if verdict else None
+    planned = session.pace_text.split(" (")[0]
     return Compared(
         what="Pace",
-        planned=session.pace_text.split(" (")[0],
+        planned=f"{planned} or faster" if verdict == "WITHIN REACH" else planned,
         ran=f"{format_race_time(pace_s)}/km",
         off="" if slow_is_fine else off,
     )

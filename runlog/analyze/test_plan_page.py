@@ -25,7 +25,7 @@ from runlog.analyze.plan_page import (
 from runlog.analyze.streams import StreamSample
 from runlog.analyze.test_road_page import build_road
 from runlog.analyze.workout_card import Compared, Guide
-from runlog.coach import checkpoints, weekly
+from runlog.coach import checkpoints, progression, weekly
 from runlog.coach.progression import NextSpeed
 from runlog.coach.projection import Projection, TrainingDay
 from runlog.coach.rep_sessions import RepSession
@@ -89,6 +89,8 @@ def _page(
     coaching: Coaching = _NO_COACHING,
 ) -> PlanPage:
     schedule = parse_schedule(plan, Path("p.md"), date(2026, 7, 13))
+    line = coaching.road.line if coaching.road else None
+    schedule = progression.with_reach(schedule, line)
     reviews = weekly.review_plan(schedule, runs, date(2026, 7, 19))
     return plan_page.build_page(schedule, reviews, date(2026, 7, 19), coaching)
 
@@ -170,8 +172,7 @@ def test_build_page_puts_the_run_next_to_the_session_it_did() -> None:
                 "Heart rate should pass 165 by the second rep. Over 175, take 0.2 km/h "
                 "off.",
                 "Every rep at the same speed. Even beats fast.",
-                "Finish every rep with heart rate at 170 or lower, and the next "
-                "session goes to 12.8 km/h.",
+                "The aim is to finish every rep with heart rate at 170 or lower.",
             ),
             rpe=None,
         ),
@@ -330,6 +331,7 @@ def _speed(zone: Zone, day: int, kmh: float) -> NextSpeed:
         zone=zone,
         day=date(2026, 7, day),
         kmh=kmh,
+        is_past_range=False,
         reason="ROOM",
         proposed=None,
         ran_on=date(2026, 7, 14),
@@ -357,9 +359,22 @@ def test_build_page_uses_a_new_speed_from_its_first_session_on() -> None:
         ("14.1", ""),
         ("12.8", ""),
     ]
-    assert [view.guide.how[-1] for view in views[1:2] if view.guide] == [
-        "12.8 km/h is the top of your pace range until the next test."
+    assert [view.guide.how[-1] for view in (views[1], views[3]) if view.guide] == [
+        "12.8 km/h is as fast as it goes until the next test.",
+        "The aim is to finish every rep with heart rate at 170 or lower.",
     ]
+
+
+def test_build_page_lets_a_speed_follow_the_line_past_its_range() -> None:
+    speeds = (_speed("Threshold", 21, 12.8),)
+    coaching = replace(_NO_COACHING, speeds=speeds, road=build_road())
+    page = _page(plan=_PLAN + _LATER, coaching=coaching)
+    guide = _view(page, date(2026, 7, 21)).guide
+    assert guide is not None
+    assert guide.how[-1] == (
+        "Finish every rep with heart rate at 170 or lower, and the next session goes "
+        "to 13.0 km/h."
+    )
 
 
 def test_build_page_steps_up_in_a_range_that_is_not_in_the_plan_yet() -> None:
@@ -369,7 +384,7 @@ def test_build_page_steps_up_in_a_range_that_is_not_in_the_plan_yet() -> None:
         proposed=Band(fast_s=268, slow_s=281),
     )
     page = _page(plan=_PLAN + _LATER, coaching=replace(_NO_COACHING, speeds=(speed,)))
-    view = _view(page, date(2026, 7, 30))
+    view = _view(page, date(2026, 7, 21))
     assert view.guide is not None
     assert (view.session.pace_low_s, view.kmh, view.guide.how[-1]) == (
         280.0,

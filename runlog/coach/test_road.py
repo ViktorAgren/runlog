@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -33,9 +34,7 @@ def _schedule(text: str = _PLAN) -> schedule.PlanSchedule:
     return schedule.parse_schedule(text, Path("p.md"), date(2026, 6, 8))
 
 
-def _road(
-    *tests: tuple[date, float, int], today: date, plan: str = _PLAN
-) -> Road | None:
+def _store(*tests: tuple[date, float, int]) -> sqlite3.Connection:
     conn = store.connect(":memory:")  # type: ignore[arg-type]
     store.init_db(conn)
     for day, metres, seconds in tests:
@@ -57,8 +56,40 @@ def _road(
                 ),
             ),
         )
+    return conn
+
+
+def _road(
+    *tests: tuple[date, float, int], today: date, plan: str = _PLAN
+) -> Road | None:
+    conn = _store(*tests)
     runs = metrics.canonical_run_activities(conn)
     return road.build_road(conn, _schedule(plan), runs, today)
+
+
+@pytest.mark.parametrize(
+    ("plan", "expected"),
+    [
+        (_PLAN, (_JUNE, _AUGUST, 2460.0, 49.0)),
+        (_PLAN.replace("10k RACE", "Long"), None),
+    ],
+)
+def test_goal_line_runs_from_the_last_test_before_the_plan(
+    plan: str, expected: tuple[date, date, float, float] | None
+) -> None:
+    conn = _store((_JUNE, 5000.0, 1250), (_JULY, 10000.0, 2460))
+    runs = metrics.canonical_run_activities(conn)
+    line = road.goal_line(conn, _schedule(plan), runs)
+    # Halfway between VDOT 47.48 and 50.47 on the day of the checkpoint.
+    assert expected == (
+        line
+        and (
+            line.start.effort.when,
+            line.race_day,
+            line.target_s,
+            round(line.vdot(_JULY), 1),
+        )
+    )
 
 
 def test_build_road_draws_the_line_from_the_last_test_before_the_plan() -> None:

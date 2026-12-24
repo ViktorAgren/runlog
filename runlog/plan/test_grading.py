@@ -129,6 +129,28 @@ def test_grade_counts_every_rep_when_the_plan_gives_no_set() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("kmh", "expected"),
+    [
+        pytest.param(12.0, "IN BAND", id="in its range"),
+        pytest.param(12.8, "WITHIN REACH", id="past the range"),
+        pytest.param(13.04, "WITHIN REACH", id="at the reach, as a belt shows it"),
+        pytest.param(13.06, "FASTER", id="past the reach too"),
+        pytest.param(11.0, "SLOWER", id="under the range"),
+    ],
+)
+def test_grade_lets_reps_go_as_fast_as_the_session_may_get(
+    kmh: float, expected: grading.PaceVerdict
+) -> None:
+    session = _session(_THRESHOLD, (295.0, 305.0), (165, 175))
+    rep = _lap(360, 100 * kmh)
+    graded = grading.grade(
+        replace(session, reach_kmh=13.0), _detail((_WARM_UP, rep, _JOG, rep))
+    )
+    assert isinstance(graded, RepGrade)
+    assert graded.pace_verdict == expected
+
+
 def test_grade_none_when_the_laps_hold_no_planned_reps() -> None:
     session = _session(_THRESHOLD, (295.0, 305.0), (168, 178))
     assert grading.grade(session, _detail()) is None

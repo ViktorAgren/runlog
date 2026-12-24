@@ -473,6 +473,21 @@ def _speed_advice(
     return ""
 
 
+def _top_after(
+    session: PlannedSession, schedule: PlanSchedule, speeds: Sequence[NextSpeed]
+) -> float | None:
+    """As fast as the next session in the same zone may be; None after the last one."""
+    zone = zone_of(session.kind)
+    if zone is None:
+        return None
+    later = (s for s in schedule.sessions if s.day > session.day)
+    after = next((s for s in later if zone_of(s.kind) == zone), None)
+    if after is None:
+        return None
+    band = progression.band_of(_at_its_range(after, speeds))
+    return progression.top_kmh(after, band) if band else None
+
+
 def _eased(
     session: PlannedSession, schedule: PlanSchedule, coaching: Coaching
 ) -> SessionView | None:
@@ -503,7 +518,9 @@ def _session_view(
         work=_work(session, blocks, needed_s),
         kmh=_work_speed(session, blocks),
         hr=_planned_hr(session),
-        guide=workout_card.guide(_at_its_range(session, coaching.speeds), plan),
+        guide=workout_card.guide(
+            session, plan, _top_after(session, schedule, coaching.speeds)
+        ),
         speed=_speed_advice(session, review.run if review else None, coaching.speeds),
         facts=" ".join(part for part in (_size(session, blocks), target) if part),
         blocks=blocks,

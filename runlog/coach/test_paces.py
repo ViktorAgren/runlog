@@ -14,7 +14,7 @@ from runlog.coach import paces
 from runlog.coach.paces import Proposal
 from runlog.plan import schedule
 from runlog.plan.progress import WorkoutDetail
-from runlog.plan.revise import Band, BandChange
+from runlog.plan.revise import Band, BandChange, Zone
 from runlog.plan.test_grading import _COOL_DOWN, _JOG, _WARM_UP, _detail, _lap
 from runlog.plan.test_revise import PLAN
 
@@ -58,8 +58,28 @@ def proposed(
     return built
 
 
+@pytest.mark.parametrize("reach_kmh", [None, 13.9])
+@pytest.mark.parametrize(("peak", "expected"), [(171.0, [7, 14]), (178.0, [7])])
+def test_propose_leaves_out_a_session_that_went_wrong_past_its_range(
+    peak: float, expected: list[int], reach_kmh: float | None
+) -> None:
+    plan = schedule.parse_schedule(PLAN, Path("p.md"), date(2026, 7, 6))
+    sessions = tuple(replace(s, reach_kmh=reach_kmh) for s in plan.sessions)
+    runs = [_threshold(7), _threshold(14, 270, peak)]
+    built = paces.propose(
+        replace(plan, sessions=sessions), [_test(47.0)], runs, _SUNDAY
+    )
+    assert built is not None
+    assert [attempt.day.day for attempt in built.zones[0].recent] == expected
+
+
 def _moves(proposal: Proposal) -> dict[str, tuple[str, Band]]:
     return {z.zone: (z.move, z.proposed) for z in proposal.zones}
+
+
+@pytest.mark.parametrize(("zone", "expected"), [("Threshold", 13.1), ("VO2", 14.6)])
+def test_belt_kmh_is_the_middle_of_the_range(zone: Zone, expected: float) -> None:
+    assert round(paces.belt_kmh(47.0, zone), 1) == expected
 
 
 @pytest.mark.parametrize(
@@ -93,6 +113,15 @@ def _moves(proposal: Proposal) -> dict[str, tuple[str, Band]]:
             id="a session cut short holds its zone back",
         ),
         pytest.param(
+            47.0,
+            [_threshold(7), _vo2(9), _threshold(14, 270, 178.0), _vo2(16)],
+            {
+                "Threshold": ("FASTER", Band(fast_s=268, slow_s=281)),
+                "VO2": ("FASTER", Band(fast_s=242, slow_s=252)),
+            },
+            id="one that went wrong past its range says nothing about it",
+        ),
+        pytest.param(
             45.0,
             HELD,
             {"Threshold": ("STAYS", _THRESHOLD_NOW), "VO2": ("STAYS", _VO2_NOW)},
@@ -118,6 +147,12 @@ def _moves(proposal: Proposal) -> dict[str, tuple[str, Band]]:
             [_threshold(14, 295), _vo2(16, count=3)],
             {"Threshold": ("STAYS", _THRESHOLD_NOW), "VO2": ("STAYS", _VO2_NOW)},
             id="one hard session is not enough",
+        ),
+        pytest.param(
+            43.0,
+            [_threshold(7, 270, 178.0), _vo2(9), _threshold(14, 268, 179.0), _vo2(16)],
+            {"Threshold": ("STAYS", _THRESHOLD_NOW), "VO2": ("STAYS", _VO2_NOW)},
+            id="two hard sessions past the range lower nothing",
         ),
     ],
 )

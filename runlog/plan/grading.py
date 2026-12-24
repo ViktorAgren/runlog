@@ -23,7 +23,9 @@ if TYPE_CHECKING:
     from runlog.plan.progress import LapSplit, WorkoutDetail
     from runlog.plan.schedule import PlannedSession
 
-PaceVerdict = Literal["IN BAND", "FASTER", "SLOWER"]
+# Within reach is faster than the band, but no faster than training may get to before
+# the next test.
+PaceVerdict = Literal["IN BAND", "WITHIN REACH", "FASTER", "SLOWER"]
 HrVerdict = Literal[
     "IN BAND",
     "BELOW BAND",
@@ -50,6 +52,10 @@ class RepGrade:
     pace_verdict: PaceVerdict | None
     peak_hr: float | None  # highest heart rate inside any rep
     hr_verdict: HrVerdict | None
+
+    @property
+    def is_cut_short(self) -> bool:
+        return self.planned is not None and self.full < self.planned
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -157,6 +163,14 @@ def _measure(laps: Sequence[LapSplit]) -> _Stretch | None:
     )
 
 
+def _rep_pace_verdict(session: PlannedSession, pace_s: float) -> PaceVerdict | None:
+    verdict = pace_verdict(pace_s, session.pace_low_s, session.pace_high_s)
+    reach_kmh, ran_kmh = session.reach_kmh, round(3600 / pace_s, 1)
+    if verdict == "FASTER" and reach_kmh is not None and ran_kmh <= reach_kmh:
+        return "WITHIN REACH"
+    return verdict
+
+
 def _grade_reps(session: PlannedSession, reps: Sequence[LapSplit]) -> RepGrade | None:
     work = _measure(reps)
     if work is None:
@@ -168,9 +182,7 @@ def _grade_reps(session: PlannedSession, reps: Sequence[LapSplit]) -> RepGrade |
         full=sum(1 for lap in reps if (lap.seconds or 0) >= shortest),
         paces=tuple(lap.pace_s_per_km for lap in reps if lap.pace_s_per_km is not None),
         pace_s_per_km=work.pace_s_per_km,
-        pace_verdict=pace_verdict(
-            work.pace_s_per_km, session.pace_low_s, session.pace_high_s
-        ),
+        pace_verdict=_rep_pace_verdict(session, work.pace_s_per_km),
         peak_hr=work.peak_hr,
         # A rep band says where heart rate should build to, so the peak is held to it.
         hr_verdict=hr_verdict(

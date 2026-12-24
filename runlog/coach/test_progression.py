@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from runlog.analyze.test_road_page import build_road
 from runlog.coach import paces, progression, rep_sessions, weekly
 from runlog.coach.paces import Proposal
 from runlog.coach.progression import NextSpeed, Reason
@@ -55,7 +56,7 @@ def _history(plan: PlanSchedule, runs: Sequence[WorkoutDetail]) -> list[RepSessi
             RepSession(
                 day=run.day,
                 activity_id=run.activity_id,
-                thread=rep_sessions.thread_of(pace_s, None, plan),
+                thread=rep_sessions.thread_of(pace_s, plan.session_on(run.day), plan),
                 count=len(reps),
                 rep_s=reps[0].seconds or 0,
                 pace_s=pace_s,
@@ -87,8 +88,8 @@ def _speeds(
     [
         pytest.param(_run(14, 12.5, 170), ("ROOM", 12.7), id="a full step"),
         pytest.param(_run(14, 12.7, 162), ("ROOM", 12.8), id="what is left of one"),
-        pytest.param(_run(14, 12.8, 170), ("TOP OF RANGE", 12.8), id="at the top"),
-        pytest.param(_run(14, 13.1, 170), ("TOP OF RANGE", 13.1), id="above the top"),
+        pytest.param(_run(14, 12.8, 170), ("AT THE TOP", 12.8), id="at the top"),
+        pytest.param(_run(14, 13.1, 170), ("AT THE TOP", 13.1), id="above the top"),
         pytest.param(_run(14, 12.6, 171), ("ON TARGET", 12.6), id="upper half"),
         pytest.param(_run(14, 12.6, 175.4), ("ON TARGET", 12.6), id="at the ceiling"),
         pytest.param(_run(14, 12.6, 176), ("HEART RATE HIGH", 12.6), id="over it"),
@@ -109,6 +110,80 @@ def test_next_speed_after_a_session(
     assert (speed.reason, speed.kmh) == expected
 
 
+_RACE = "| Aug 2 | Sun | 10k RACE | 4:06/km | max | go |\n"
+
+
+def _plan_with_reach() -> PlanSchedule:
+    """Threshold can go from 12.8 to 13.9 before the race, VO2 from 14.3 to 15.4."""
+    return progression.with_reach(_plan(PLAN + _RACE), build_road().line)
+
+
+@pytest.mark.parametrize(
+    ("reach_kmh", "expected"), [(None, 12.8), (12.5, 12.8), (13.9, 13.9)]
+)
+def test_top_is_the_faster_of_the_range_and_the_reach(
+    reach_kmh: float | None, expected: float
+) -> None:
+    session = replace(_plan().sessions[0], reach_kmh=reach_kmh)
+    band = Band(fast_s=280, slow_s=290)
+    assert progression.top_kmh(session, band) == expected
+
+
+def test_with_reach_goes_as_far_as_the_line_at_the_next_test() -> None:
+    # Racing 5 km in 20:50 on 1 June and 10 km in 41:00 on 2 August, a runner trains
+    # at 13.7 and 15.3 km/h on 18 July, and at 13.9 and 15.4 on race day.
+    assert [(s.day.day, s.reach_kmh) for s in _plan_with_reach().sessions] == [
+        *((7, 13.7), (9, 15.3), (14, 13.7), (16, 15.3), (18, None)),
+        *((21, 13.9), (23, 15.4), (2, None)),
+    ]
+
+
+def test_with_reach_leaves_sessions_after_the_last_test_to_their_range() -> None:
+    plan = progression.with_reach(_plan(), build_road().line)
+    assert [s.reach_kmh for s in plan.sessions[-2:]] == [None, None]
+
+
+def test_with_reach_changes_nothing_without_a_line() -> None:
+    assert progression.with_reach(_plan(), None) == _plan()
+
+
+@pytest.mark.parametrize(
+    ("run", "expected"),
+    [
+        pytest.param(_run(14, 12.7, 162), ("ROOM", 12.9, True), id="past the range"),
+        pytest.param(_run(14, 13.8, 162), ("ROOM", 13.9, True), id="up to the reach"),
+        pytest.param(_run(14, 13.9, 162), ("AT THE TOP", 13.9, True), id="at the top"),
+        pytest.param(_run(14, 14.1, 162), ("AT THE TOP", 14.1, False), id="above it"),
+        pytest.param(_run(14, 13.4, 174), ("ON TARGET", 13.4, True), id="upper half"),
+        pytest.param(
+            _run(14, 13.4, 176), ("HEART RATE HIGH", 13.2, True), id="a step back"
+        ),
+        pytest.param(
+            _run(14, 12.9, 176), ("HEART RATE HIGH", 12.8, False), id="to the range"
+        ),
+        pytest.param(
+            _run(14, 12.6, 176), ("HEART RATE HIGH", 12.6, False), id="inside it"
+        ),
+        pytest.param(
+            _run(14, 14.2, 176), ("HEART RATE HIGH", 13.9, True), id="far too fast"
+        ),
+        pytest.param(
+            _run(14, 13.4, 168, count=2), ("NOT FINISHED", 13.4, True), id="a rep short"
+        ),
+        pytest.param(
+            _run(14, 13.4, 176, count=2),
+            ("NOT FINISHED", 13.2, True),
+            id="a rep short with heart rate over the range",
+        ),
+    ],
+)
+def test_next_speed_follows_the_line_past_the_range(
+    run: WorkoutDetail, expected: tuple[Reason, float, bool]
+) -> None:
+    (speed,) = _speeds(run, plan=_plan_with_reach())
+    assert (speed.reason, speed.kmh, speed.is_past_range) == expected
+
+
 def test_next_speeds_go_with_the_next_session_of_their_zone() -> None:
     runs = (_run(7, 12.4, 176), _vo2(9, 14.0, 186), _run(14, 12.6, 169))
     assert _speeds(*runs, _vo2(16, 14.1, 183)) == (
@@ -116,6 +191,7 @@ def test_next_speeds_go_with_the_next_session_of_their_zone() -> None:
             zone="Threshold",
             day=date(2026, 7, 21),
             kmh=12.8,
+            is_past_range=False,
             reason="ROOM",
             proposed=None,
             ran_on=date(2026, 7, 14),
@@ -128,6 +204,7 @@ def test_next_speeds_go_with_the_next_session_of_their_zone() -> None:
             zone="VO2",
             day=date(2026, 7, 23),
             kmh=14.1,
+            is_past_range=False,
             reason="ON TARGET",
             proposed=None,
             ran_on=date(2026, 7, 16),
@@ -227,6 +304,7 @@ _SPEED = NextSpeed(
     zone="Threshold",
     day=date(2026, 7, 21),
     kmh=12.8,
+    is_past_range=False,
     reason="ROOM",
     proposed=None,
     ran_on=date(2026, 7, 14),
@@ -247,10 +325,10 @@ _SPEED = NextSpeed(
             "at 170 or lower, so there's room.",
         ),
         (
-            "TOP OF RANGE",
+            "AT THE TOP",
             12.6,
             "12.6 km/h, the same as last time. Heart rate on 14 Jul left room, but "
-            "this is the top of your pace range until the next test.",
+            "this is as fast as it goes until the next test.",
         ),
         (
             "ON TARGET",
@@ -295,6 +373,22 @@ def test_describe_says_what_changes_and_why(
     assert progression.describe(replace(_SPEED, reason=reason, kmh=kmh)) == expected
 
 
+def test_describe_says_why_a_speed_is_past_the_range() -> None:
+    past = replace(_SPEED, kmh=13.0, is_past_range=True)
+    assert progression.describe(past) == (
+        "13.0 km/h, up from 12.6. Every rep on 14 Jul was finished with heart rate at "
+        "170 or lower, so there's room. That's faster than your pace range, so that "
+        "you keep up with the line to your goal."
+    )
+    slower = replace(
+        past, kmh=13.2, ran_kmh=13.4, reason="HEART RATE HIGH", peak_hr=176.0
+    )
+    assert progression.describe(slower) == (
+        "13.2 km/h, down from 13.4. Heart rate went over 175 on 14 Jul. That's still "
+        "faster than your pace range, so that you keep up with the line to your goal."
+    )
+
+
 def test_describe_asks_to_put_a_faster_range_in_the_plan() -> None:
     assert progression.describe(replace(_SPEED, kmh=13.2, proposed=_FASTER)) == (
         "13.2 km/h, up from 12.6. Every rep on 14 Jul was finished with heart rate at "
@@ -304,10 +398,7 @@ def test_describe_asks_to_put_a_faster_range_in_the_plan() -> None:
 
 
 @pytest.mark.parametrize(
-    ("kmh", "fast_s", "expected"),
-    [(12.5, 280, 12.7), (12.7, 280, 12.8), (12.8, 280, None), (13.0, 280, None)],
+    ("kmh", "expected"), [(12.5, 12.7), (12.7, 12.8), (12.8, None), (13.0, None)]
 )
-def test_raised_stops_at_the_top_of_the_range(
-    kmh: float, fast_s: float, expected: float | None
-) -> None:
-    assert progression.raised(kmh, fast_s) == expected
+def test_raised_stops_at_the_top(kmh: float, expected: float | None) -> None:
+    assert progression.raised(kmh, 12.8) == expected

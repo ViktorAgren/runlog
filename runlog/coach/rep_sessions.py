@@ -139,7 +139,7 @@ def thread_of(
 ) -> Thread | None:
     """What the plan calls a run's reps, or the nearest range when it has none."""
     if planned is not None:
-        low, high = planned.pace_low_s or pace_s, planned.pace_high_s or pace_s
+        low, high = planned.fastest_s or pace_s, planned.pace_high_s or pace_s
         thread = planned_thread(planned, schedule)
         if thread is not None and _off(pace_s, low, high) <= _NEAR:
             return thread

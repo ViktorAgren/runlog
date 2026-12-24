@@ -152,6 +152,29 @@ def _line(goal: RaceGoal, before: Sequence[RaceTest]) -> Line | None:
     )
 
 
+def _tests_before(
+    conn: sqlite3.Connection, schedule: PlanSchedule, runs: Sequence[Run]
+) -> list[RaceTest]:
+    """The tests from before the plan, judged by the runs from before it alone.
+
+    A much better one soon after would stop the last of them from counting, and the line
+    would move with the result it judges.
+    """
+    began = schedule.sessions[0].day
+    return race.race_tests(conn, [run for run in runs if run.start.date() < began])
+
+
+def goal_line(
+    conn: sqlite3.Connection, schedule: PlanSchedule, runs: Sequence[Run]
+) -> Line | None:
+    """The line to the plan's goal race, without the rest of the road.
+
+    None unless the race has a goal time and a test from before the plan began.
+    """
+    goal = schedule.race_goal
+    return _line(goal, _tests_before(conn, schedule, runs)) if goal else None
+
+
 def build_road(
     conn: sqlite3.Connection,
     schedule: PlanSchedule,
@@ -165,13 +188,11 @@ def build_road(
     goal = schedule.race_goal
     if goal is None:
         return None
-    began = schedule.sessions[0].day
-    # Only from the runs before the plan: a much better test soon after would stop the
-    # start from counting as one, and the line would move with the result it judges.
-    before = race.race_tests(conn, [run for run in runs if run.start.date() < began])
+    before = _tests_before(conn, schedule, runs)
     line = _line(goal, before)
     if line is None:
         return None
+    began = schedule.sessions[0].day
     since = [t for t in race.race_tests(conn, runs) if t.effort.when >= began]
     tests = [*before, *since]
     past = tuple(

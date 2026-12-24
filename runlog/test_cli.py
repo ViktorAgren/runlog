@@ -220,7 +220,7 @@ def _store_time_trial(db_path: Path, day: date) -> None:
         ActivityRecord(
             activity=Activity(
                 source="strava",
-                source_id=SourceId("trial"),
+                source_id=SourceId(day.isoformat()),
                 sport_type="Run",
                 start_time_utc=datetime.combine(day, time(9), UTC),
                 distance_m=5000.0,
@@ -237,7 +237,7 @@ def test_cli_paces_changes_the_plan_only_when_told_to(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     today = date.today()
-    began, trial, threshold = (today + timedelta(days=n) for n in (-9, -2, 3))
+    began, trial, threshold, race = (today + timedelta(days=n) for n in (-9, -2, 3, 30))
     path = tmp_path / "data" / "plans" / "plan.md"
     path.parent.mkdir(parents=True)
     plan = (
@@ -245,10 +245,12 @@ def test_cli_paces_changes_the_plan_only_when_told_to(
         f"| {began:%b %-d} | Mon | Easy | 5:30–6:10/km | ≤150 | 40 min |\n"
         f"| {trial:%b %-d} | Sat | 5k TIME TRIAL | by feel | max | 5 km · ~45 min |\n"
         f"| {threshold:%b %-d} | Tue | Threshold | 4:40–4:50/km | ≤175 | 3×[8 min] |\n"
+        f"| {race:%b %-d} | Sun | 10k RACE | 4:06/km | max | go |\n"
     )
     path.write_text(plan)
     monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "data"))
     assert main(["db", "init"]) == 0
+    _store_time_trial(tmp_path / "data" / "runlog.db", began - timedelta(days=1))
     capsys.readouterr()
 
     before_code = main(["paces"])
@@ -274,6 +276,37 @@ def test_cli_paces_changes_the_plan_only_when_told_to(
     )
     assert "| Threshold | 4:26–4:39/km | ≤175 |" in path.read_text()
     assert again.splitlines()[-1] == "Nothing to change in the plan."
+
+
+def test_cli_paces_counts_a_moved_session_that_went_past_its_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, moved, last, trial, race = (
+        date.today() + timedelta(days=n) for n in (-16, -12, -8, -2, 30)
+    )
+    path = tmp_path / "data" / "plans" / "plan.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        f"# Plan {first}\n\n"
+        + "".join(
+            f"| {day:%b %-d} | Tue | Threshold | 4:40–4:50/km | 165–175 | 3×[8 min] |\n"
+            for day in (first, moved, last, date.today())
+        )
+        + f"| {trial:%b %-d} | Sat | 5k TIME TRIAL | by feel | max | 5 km · ~45 min |\n"
+        f"| {race:%b %-d} | Sun | 10k RACE | 4:06/km | max | go |\n"
+    )
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "data"))
+    assert main(["db", "init"]) == 0
+    db_path = tmp_path / "data" / "runlog.db"
+    for day in (first - timedelta(days=1), trial):
+        _store_time_trial(db_path, day)
+    # The first is too slow, and at 13.7 km/h the moved one is far past its range.
+    for day, kmh in ((first, 12.0), (moved + timedelta(days=1), 13.7), (last, 12.5)):
+        store.store_record(store.connect(db_path), _threshold_record(day, kmh))
+    capsys.readouterr()
+
+    assert main(["paces"]) == 0
+    assert "Threshold: 4:40–4:50 → 4:26–4:39/km" in capsys.readouterr().out
 
 
 def test_cli_paces_without_a_plan(

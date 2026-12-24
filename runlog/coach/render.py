@@ -131,17 +131,17 @@ def _grade_rows(session: PlannedSession, grade: SessionGrade | None) -> list[str
         case RepGrade():
             done = f"{grade.full} of {grade.planned}" if grade.planned else grade.full
             pace = _pace(grade.pace_s_per_km)
+            verdict: str = grade.pace_verdict or "no band"
+            if grade.pace_verdict == "WITHIN REACH":
+                verdict = "FASTER (fine, the line to your goal asks for it)"
             peak = f"peak {grade.peak_hr:.0f}" if grade.peak_hr is not None else ""
             return [
                 _row("  reps", f"{done} · {' '.join(_pace(p) for p in grade.paces)}"),
-                _row(
-                    "  pace",
-                    f"{session.pace_text} → {pace}  {grade.pace_verdict or 'no band'}",
-                ),
+                _row("  pace", f"{session.pace_text} → {pace}  {verdict}"),
                 _hr_row(session, peak, grade.hr_verdict),
             ]
         case SteadyGrade():
-            verdict: str = grade.pace_verdict or "no band"
+            verdict = grade.pace_verdict or "no band"
             if session.is_hr_capped and grade.pace_verdict == "SLOWER":
                 verdict = "SLOWER (fine, HR leads)"
             heart = [

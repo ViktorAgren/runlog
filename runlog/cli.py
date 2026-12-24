@@ -502,7 +502,7 @@ def _import_downloads(conn: sqlite3.Connection, paths: Paths, folder: Path) -> N
 def _cmd_paces(args: argparse.Namespace) -> int:
     """Propose paces after a test, and put them in the plan only when told to."""
     from runlog.analyze import metrics, race
-    from runlog.coach import daily, paces, render
+    from runlog.coach import daily, paces, progression, render, road
 
     schedule = _resolve_schedule(args.plan)
     if schedule is None or not schedule.sessions:
@@ -514,7 +514,7 @@ def _cmd_paces(args: argparse.Namespace) -> int:
     today = date.today()
     runs = metrics.canonical_run_activities(conn, since=cfg.analysis_since)
     proposal = paces.propose(
-        schedule,
+        progression.with_reach(schedule, road.goal_line(conn, schedule, runs)),
         race.race_tests(conn, runs),
         daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest),
         today,

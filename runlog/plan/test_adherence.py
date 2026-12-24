@@ -102,3 +102,23 @@ def test_match_runs(runs: list[WorkoutDetail], expected: dict[int, int]) -> None
     sessions = schedule.parse_schedule(_PLAN, Path("p.md"), date(2026, 7, 13)).sessions
     done = adherence.match_runs(sessions, runs)
     assert {day.day: run.day.day for day, run in done.items()} == expected
+
+
+@pytest.mark.parametrize(
+    ("reach_kmh", "expected"),
+    [
+        pytest.param(None, {15: 15}, id="too fast for its range"),
+        pytest.param(13.6, {14: 15}, id="as fast as it may get"),
+    ],
+)
+def test_match_runs_finds_a_moved_session_that_went_past_its_range(
+    reach_kmh: float | None, expected: dict[int, int]
+) -> None:
+    sessions = [
+        replace(session, reach_kmh=reach_kmh)
+        for session in schedule.parse_schedule(
+            _PLAN, Path("p.md"), date(2026, 7, 13)
+        ).sessions
+    ]
+    done = adherence.match_runs(sessions, [_reps(15, 3, 480, 3600 / 13.6)])
+    assert {day.day: run.day.day for day, run in done.items()} == expected

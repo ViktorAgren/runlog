@@ -57,6 +57,7 @@ from runlog.coach import (
     limiters,
     paces,
     pacing,
+    progression,
     projection,
     render,
     then_and_now,
@@ -827,6 +828,8 @@ def _run(
     race_forecast = _race_forecast(conn, runs, db_path)
     today = datetime.now().date()
     road = roads.build_road(conn, schedule, runs, today) if schedule else None
+    if schedule and road:
+        schedule = progression.with_reach(schedule, road.line)
     workouts = (
         coach_daily.plan_workouts(conn, schedule, runs, hr_max, hr_rest)
         if schedule

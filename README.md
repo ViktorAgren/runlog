@@ -122,14 +122,17 @@ instead and prints status; add `--report` to regenerate the report.
   plan's page from `analysis_since` in `athlete.toml` and prints whether the goal
   race is on track, new paces after a test, and where the rest of the plan leads.
   A session run on another day is recognised by its reps or its length. Between tests
-  it also sets the belt speed of the next threshold and VO2 session: 0.2 km/h faster,
-  as far as the plan's pace range goes, when every rep was finished with heart rate in
-  the lower half of its range, and otherwise the same.
+  it also sets the belt speed of the next threshold and VO2 session: 0.2 km/h faster
+  when every rep was finished with heart rate in the lower half of its range, and
+  otherwise the same. That can go past the plan's pace range, as far as what the line to
+  the goal asks for at the next test, and there it comes back 0.2 km/h when heart rate
+  goes over its range.
 - **`paces`** — after a race or time trial, proposes new threshold and VO2 bands
   with their treadmill speeds. The test suggests them, the last two sessions in each
   zone decide: a faster band waits while one of them didn't go to plan, a slower one
-  needs both. `--apply` puts them in the plan's coming sessions and keeps a copy of
-  the plan as it was; without it nothing changes.
+  needs both. A session that went wrong at a faster speed than its band doesn't count.
+  `--apply` puts them in the plan's coming sessions and keeps a copy of the plan as it
+  was; without it nothing changes.
 - **`limiters`** — a deterministic, no-LLM diagnosis that ranks what caps
   performance across four axes — **engine** (aerobic ceiling: VDOT trend over
   recent races and time trials), **speed** (short efforts against the

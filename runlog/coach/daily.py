@@ -21,6 +21,7 @@ from runlog.analyze import (
     records,
     streams,
 )
+from runlog.coach import progression, road
 from runlog.db import queries
 from runlog.plan import adherence, grading, progress
 
@@ -269,6 +270,8 @@ def build_last(
 
     session = grade = None
     if schedule is not None:
+        line = road.goal_line(conn, schedule, runs)
+        schedule = progression.with_reach(schedule, line)
         workouts = plan_workouts(conn, schedule, runs, hr_max, hr_rest)
         session = _session_done(schedule, workouts, detail)
         grade = grading.grade(session, detail) if session else None

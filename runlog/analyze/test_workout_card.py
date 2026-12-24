@@ -126,7 +126,7 @@ def test_kind_of(day: date, expected: Kind | None) -> None:
                     "Heart rate should pass 175 by the second or third rep. Over 185, "
                     "take 0.2 km/h off.",
                     "Every rep at the same speed. Even beats fast.",
-                    "14.4 km/h is the top of your pace range until the next test.",
+                    "14.4 km/h is as fast as it goes until the next test.",
                 ),
                 rpe="8–9",
             ),
@@ -178,13 +178,41 @@ def test_kind_of(day: date, expected: Kind | None) -> None:
 def test_guide_uses_the_numbers_of_the_session(
     day: int, expected: Guide | None
 ) -> None:
+    plan, top_kmh = _schedule(), {14: 12.8, 16: 14.4}.get(day)
+    assert workout_card.guide(_session(plan, day), plan, top_kmh) == expected
+
+
+@pytest.mark.parametrize(
+    ("top_kmh", "expected"),
+    [
+        pytest.param(
+            13.9,
+            "Finish every rep with heart rate at 170 or lower, and the next session "
+            "goes to 12.8 km/h.",
+            id="room to go up",
+        ),
+        pytest.param(
+            12.6, "12.6 km/h is as fast as it goes until the next test.", id="no room"
+        ),
+        pytest.param(
+            None,
+            "The aim is to finish every rep with heart rate at 170 or lower.",
+            id="the last of its kind",
+        ),
+    ],
+)
+def test_guide_says_what_comes_of_an_interval_session(
+    top_kmh: float | None, expected: str
+) -> None:
     plan = _schedule()
-    assert workout_card.guide(_session(plan, day), plan) == expected
+    guide = workout_card.guide(_session(plan, 14), plan, top_kmh)
+    assert guide is not None
+    assert guide.how[-1] == expected
 
 
 def test_guide_to_the_race() -> None:
     plan = _schedule()
-    assert workout_card.guide(_session(plan, 2, month=8), plan) == Guide(
+    assert workout_card.guide(_session(plan, 2, month=8), plan, None) == Guide(
         purpose="What all of this is for.",
         how=("Every kilometre in 4:06, halfway in 20:30.",),
         rpe=None,
@@ -222,7 +250,7 @@ def test_guide_does_without_what_the_plan_leaves_out(
     row: str, expected: tuple[str, ...]
 ) -> None:
     plan = _schedule(f"# Plan 2026-07-13\n| Jul 14 | Tue | {row} |\n")
-    guide = workout_card.guide(plan.sessions[0], plan)
+    guide = workout_card.guide(plan.sessions[0], plan, 12.8)
     assert guide is not None
     assert guide.how == expected
 
@@ -283,6 +311,18 @@ def _row(what: str, planned: str, ran: str, off: str | None) -> Compared:
                 _row("Time", "55 min", "55:00", None),
             ),
             id="reps that missed everything",
+        ),
+        pytest.param(
+            14,
+            replace(_REPS, pace_s_per_km=268.0, pace_verdict="WITHIN REACH"),
+            3300,
+            (
+                _row("Reps", "3 × 8 min", "3 of 3", ""),
+                _row("Pace", "4:40–4:50/km or faster", "4:28/km", ""),
+                _row("Highest heart rate", "165–175", "171", ""),
+                _row("Time", "55 min", "55:00", None),
+            ),
+            id="reps past their range, as they may be",
         ),
         pytest.param(
             18,
