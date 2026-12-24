@@ -96,7 +96,7 @@ function drawWorkChart(host, weeks, tests, shown) {
   }
 
   function drawBars(svg, floor, steps, { ran, toRun, average }) {
-    const most = Math.max(...weeks.map(week => ran(week) + toRun(week))), y = value => floor - value / most * (floor - 20);
+    const most = Math.max(1, ...weeks.map(week => ran(week) + toRun(week))), y = value => floor - value / most * (floor - 20);
     for (const tick of ticks(0, most, steps, 4)) line(svg, tick, y, tick);
     for (const week of weeks) {
       const isIn = week.monday >= shown.from && week.monday < shown.to, at = x(week.monday);
